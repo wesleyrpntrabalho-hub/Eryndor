@@ -25,6 +25,13 @@ func screen_buttons(n: Node,screen: Rect2,name: String) -> void:
 		for j in range(i+1,buttons.size()):
 			var intersection=b.get_global_rect().intersection(buttons[j].get_global_rect())
 			expect(intersection.get_area()<=2,name+" separate touch targets "+b.text+" / "+buttons[j].text)
+func check_telemetry(g) -> void:
+	var card=controls(g.ui,"Panel")[0]
+	for l in controls(card,"Label"):
+		expect(fits(l.get_global_rect(),card.get_global_rect(),1),"telemetry text within the card: "+l.text)
+		expect(l.get_line_count()<=2,"telemetry label is not one letter per line")
+		for b in controls(g.ui,"Button"):
+			expect(l.get_global_rect().intersection(b.get_global_rect()).get_area()<2,"telemetry cannot overlap menu action")
 func run() -> void:
 	root.size=Vector2i(540,960)
 	var g=load("res://main.tscn").instantiate()
@@ -42,11 +49,11 @@ func run() -> void:
 		var screen=root.get_visible_rect()
 		expect(find_button(g.ui,"INICIAR CAMPANHA")!=null,"new game CTA")
 		expect(find_button(g.ui,"ARSENAL")!=null and find_button(g.ui,"CAPÍTULOS")!=null and find_button(g.ui,"ARQUIVO")!=null and find_button(g.ui,"AJUSTES")!=null,"all main menu destinations")
-		screen_buttons(g.ui,screen,"new menu "+str(viewport_size))
+		screen_buttons(g.ui,screen,"new menu "+str(viewport_size));check_telemetry(g)
 		g.profile.checkpoint={"stage":1,"progress":8}
 		g.unlocked=1;g.show_menu();await settle()
 		expect(find_button(g.ui,"CONTINUAR CAMPANHA")!=null and find_button(g.ui,"NOVA CAMPANHA")!=null,"resume and replay")
-		screen_buttons(g.ui,screen,"resume menu "+str(viewport_size))
+		screen_buttons(g.ui,screen,"resume menu "+str(viewport_size));check_telemetry(g)
 		find_button(g.ui,"CAPÍTULOS").pressed.emit();await settle()
 		var chapter_buttons=controls(g.ui,"Button")
 		expect(chapter_buttons.size()==4 and chapter_buttons[0].disabled==false and chapter_buttons[1].disabled==false and chapter_buttons[2].disabled==true,"chapter card locking")
@@ -72,6 +79,9 @@ func run() -> void:
 		expect(g.hp_bar.tone==UI.DANGER and g.ammo_label.modulate==UI.DANGER,"critical visual status")
 		expect(g.field_button.active_glow and g.field_button.cooldown_ratio>0 and g.boost_button.disabled,"skill status")
 		expect(g.hud_buttons.size()==9,"no added control hitboxes")
+		expect(g.action_buttons[0].display_lines()[1]=="" and g.action_buttons[1].display_lines()[1]=="","no repeated one-line key label")
+		expect(g.grenade_button.display_lines()[1]==str(g.grenade_stock),"grenade count separate from title")
+		expect(g.field_button.display_lines()[1]=="2s","active field timer separate from title")
 		screen_buttons(g.ui,screen,"combat HUD "+str(viewport_size))
 		expect(g.ammo_label.get_global_rect().position.y<screen.size.y*.18 and g.ammo_label.mouse_filter==Control.MOUSE_FILTER_IGNORE,"ammo read only at top")
 		for b in g.action_buttons:

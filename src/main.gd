@@ -6,7 +6,7 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "1.1.0"
+const VERSION = "1.1.1"
 const UI = preload("res://src/interface.gd")
 const BattleFX = preload("res://src/combat_fx.gd")
 const BattleAudio = preload("res://src/combat_audio.gd")
@@ -325,6 +325,7 @@ func icon_button(parent: Control, caption: String, key: String, action: Callable
 
 func section_tag(parent: Control,caption: String,color: Color=UI.CYAN) -> Label:
 	var l=text_label(parent,caption,12,color)
+	l.autowrap_mode=TextServer.AUTOWRAP_OFF
 	l.add_theme_font_override("font",UI.typography())
 	return l
 

@@ -147,11 +147,15 @@ class ActionKey extends Button:
 			add_theme_color_override(key,Color.TRANSPARENT)
 		resized.connect(queue_redraw)
 		mouse_entered.connect(queue_redraw);mouse_exited.connect(queue_redraw)
+	func display_lines() -> PackedStringArray:
+		var parts=text.split("\n",true,1)
+		return PackedStringArray([parts[0],parts[1] if parts.size()>1 else ""])
 	func _draw() -> void:
 		var idle=Color("#83d9cb") if not disabled else Color("#637b85")
 		if active_glow:idle=Color("#f0c283")
-		var title=text.get_slice("\n",0)
-		var detail=text.get_slice("\n",1)
+		var lines=display_lines()
+		var title=lines[0]
+		var detail=lines[1]
 		var font=ThemeDB.fallback_font
 		var ic=minf(21.0,maxf(12.0,size.y*.40))
 		var pos=Vector2((size.x-ic)*.5,5.0)
