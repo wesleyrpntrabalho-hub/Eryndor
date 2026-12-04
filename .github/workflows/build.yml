@@ -44,18 +44,23 @@ jobs:
           grep -q 'ERYNDOR_SMOKE: PASS' /tmp/eryndor-test.log
           ! grep -q 'SCRIPT ERROR' /tmp/eryndor-test.log
       - name: Capture gameplay previews
-        continue-on-error: true
         run: |
+          set -euo pipefail
           mkdir -p dist
           if command -v xvfb-run >/dev/null && command -v xauth >/dev/null; then
-            XDG_DATA_HOME="$(mktemp -d)" LIBGL_ALWAYS_SOFTWARE=1 timeout 90 xvfb-run -a -s "-screen 0 1280x1024x24" godot --audio-driver Dummy --rendering-method gl_compatibility --script tests/render_visuals.gd
+            XDG_DATA_HOME="$(mktemp -d)" LIBGL_ALWAYS_SOFTWARE=1 timeout 150 xvfb-run -a -s "-screen 0 1280x1024x24" godot --audio-driver Dummy --rendering-method gl_compatibility --script tests/render_visuals.gd 2>&1 | tee /tmp/eryndor-visuals.log
+            grep -q ERYNDOR_VISUALS_DONE /tmp/eryndor-visuals.log
+            ! grep -Eqi "SCRIPT ERROR|shader compilation failed|shader error" /tmp/eryndor-visuals.log
+            test -s dist/Eryndor-Fase-1.png
+            test -s dist/Eryndor-Fase-2.png
+            test -s dist/Eryndor-Fase-3.png
           else
             echo "Software display unavailable"
           fi
       - name: Set build revision
         run: |
           echo "BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-          printf '{"build":%s,"abi":1,"version":"0.1.0"}\n' "$GITHUB_RUN_NUMBER" > build_info.json
+          printf '{"build":%s,"abi":1,"version":"0.2.0"}\n' "$GITHUB_RUN_NUMBER" > build_info.json
           sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" export_presets.cfg
       - name: Configure Android SDK and signing
         shell: bash
@@ -100,7 +105,7 @@ jobs:
           test -s dist/Eryndor.apk
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify dist/Eryndor.apk
           SHA="$(sha256sum dist/eryndor-patch.pck | cut -d' ' -f1)"
-          printf '{"build":%s,"abi":1,"sha256":"%s","version":"0.1.0"}\n' "$BUILD" "$SHA" > dist/manifest.json
+          printf '{"build":%s,"abi":1,"sha256":"%s","version":"0.2.0"}\n' "$BUILD" "$SHA" > dist/manifest.json
       - name: Export Windows
         run: |
           godot --headless --export-release Windows dist/Eryndor.exe
@@ -116,11 +121,11 @@ jobs:
             dist/eryndor-patch.pck
             dist/manifest.json
             dist/*.png
-      - name: Publish private release
+      - name: Publish public release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           files=(dist/Eryndor.apk dist/Eryndor-Windows.zip dist/eryndor-patch.pck dist/manifest.json)
           for preview in dist/Eryndor-*.png; do [ ! -s "$preview" ] || files+=("$preview"); done
-          gh release create "content-$BUILD" "${files[@]}" --target "$GITHUB_SHA" --title "Eryndor 0.1.0 • conteúdo $BUILD" --notes-file dist/manifest.json --latest
+          gh release create "content-$BUILD" "${files[@]}" --target "$GITHUB_SHA" --title "Eryndor 0.2.0 • conteúdo $BUILD" --notes-file dist/manifest.json --latest

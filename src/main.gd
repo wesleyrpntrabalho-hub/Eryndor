@@ -2,7 +2,8 @@ extends Node3D
 const M = preload("res://src/model.gd")
 const W = preload("res://src/world.gd")
 const Touch = preload("res://src/touch_overlay.gd")
-const VERSION = "0.1.0"
+const V = preload("res://src/visuals.gd")
+const VERSION = "0.2.0"
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
 const ROLES = ["Força de Exploração e Combate","Suporte tático","Comandante","Engenharia","Medicina e biologia","Piloto e navegador","Logística e comunicações","Cronista","Registro e apoio"]
 const TITLES = ["KARETH · A TEMPESTADE","VELDRAN · O NINHO","A NAVE ABANDONADA"]
@@ -163,25 +164,27 @@ func setup_light(which: int, showcase: bool = false) -> void:
 	environment.background_color = Color("#0b1720") if which==0 else Color("#080b13")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = [Color("#b4cbd0"), Color("#c8b2ba"), Color("#acc2db")][which]
-	environment.ambient_light_energy = .70 if which==0 else .52
+	environment.ambient_light_energy = .75 if which==0 else .64
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	# Fog is supported by the chosen GL compatibility renderer.
-	environment.fog_enabled = which==0 and not showcase
-	environment.fog_light_color = Color("#4f6c71")
-	environment.fog_density = .012
+	environment.fog_enabled = not showcase
+	environment.fog_light_color = [Color("#4f7173"),Color("#533e43"),Color("#344e61")][which]
+	environment.fog_density = [.009,.007,.005][which]
 	var env = WorldEnvironment.new()
 	env.environment = environment
 	scene_world.add_child(env)
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-49,-38,0)
 	sun.light_color = [Color("#b7dcdd"),Color("#d9b7c8"),Color("#b7d0e9")][which]
-	sun.light_energy = 1.04 if which==0 or showcase else .54
+	sun.light_energy = 1.15 if which==0 or showcase else .78
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 50
+	sun.directional_shadow_max_distance = 44
+	sun.shadow_bias = .055
+	sun.shadow_normal_bias = .8
 	scene_world.add_child(sun)
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 25.5
+	camera.size = 23.0
 	camera.near = .1
 	camera.far = 130
 	scene_world.add_child(camera)
@@ -190,7 +193,7 @@ func track_camera(target: Vector3, delta: float, instant: bool = false) -> void:
 	var target_point = target+Vector3(0,0,-3.9)
 	var pos = target_point+Vector3(0,18,14)
 	camera.position = pos if instant else camera.position.lerp(pos,minf(delta*7,1))
-	if mode=="play":camera.size=lerpf(camera.size,39.0 if active_stage==1 and stage_progress>=3 else 25.5,minf(delta*3,1))
+	if mode=="play":camera.size=lerpf(camera.size,39.0 if active_stage==1 and stage_progress>=3 else 23.0,minf(delta*3,1))
 	camera.look_at(camera.position-Vector3(0,18,14),Vector3.UP)
 
 func text_label(parent: Control, value: String, size: int = 20, color: Color = Color("#dce9e9"), align: int = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
@@ -260,13 +263,20 @@ func gradient_overlay() -> void:
 func showcase(which: int = 0) -> void:
 	reset_world()
 	setup_light(which,true)
-	camera.size=11.0
+	camera.size=9.85
 	var floor_mesh=PlaneMesh.new()
 	floor_mesh.size=Vector2(24,24)
-	M.shape(scene_world,floor_mesh,Vector3.ZERO,M.mat(Color("#263b45"),.35))
+	M.shape(scene_world,floor_mesh,Vector3.ZERO,V.ground_material(2))
 	var disc=CylinderMesh.new()
 	disc.top_radius=2.75; disc.bottom_radius=2.95; disc.height=.22
-	M.shape(scene_world,disc,Vector3(0,.11,0),M.mat(Color("#50616b"),.6))
+	M.shape(scene_world,disc,Vector3(0,.11,0),M.mat(Color("#50616b"),.42,0,.46))
+	var rim=TorusMesh.new()
+	rim.inner_radius=2.60;rim.outer_radius=2.73
+	M.shape(scene_world,rim,Vector3(0,.23,0),M.mat(Color("#83c9c7"),.25,.65))
+	for i in range(16):
+		var a=i*TAU/16
+		var trim=M.box(scene_world,Vector3(cos(a)*2.23,.24,sin(a)*2.23),Vector3(.14,.035,.10),M.mat(Color("#aebdc0"),.4))
+		trim.rotation.y=-a
 	for i in range(12):
 		var a=i*TAU/12
 		M.box(scene_world,Vector3(cos(a)*2.62,.25,sin(a)*2.62),Vector3(.2,.05,.2),M.mat(Color("#72c4c1"),.35,1.3))
@@ -399,15 +409,15 @@ func show_settings() -> void:
 	text_label(v,"CONFIGURAÇÕES",30,Color("#def4ed"))
 	text_label(v,"Áudio e atualização do jogo",18,Color("#a4b8bc"))
 	button(v,"SOM: "+("LIGADO" if profile.sound else "DESLIGADO"),func(): profile.sound=not profile.sound; save_profile(); show_settings())
-	text_label(v,"ATUALIZAÇÃO PRIVADA",17,Color("#83c3ba"))
-	text_label(v,"As versões do GitHub são privadas. Use um token de leitura de Contents específico deste repositório. O token fica somente no aparelho; nunca é enviado ao código-fonte.",17)
+	text_label(v,"ATUALIZAÇÃO DE CONTEÚDO",17,Color("#83c3ba"))
+	text_label(v,"As versões agora são públicas. O novo instalador verifica atualizações sem conta ou senha. Se você instalou a versão 0.1.0, o campo abaixo continua disponível para compatibilidade com o launcher antigo.",17)
 	var input=LineEdit.new()
 	input.secret=true
 	input.placeholder_text="Token GitHub (opcional)"
 	input.custom_minimum_size.y=52
 	input.add_theme_font_size_override("font_size",16)
 	v.add_child(input)
-	button(v,"SALVAR ACESSO ÀS VERSÕES",func():
+	button(v,"SALVAR TOKEN (LAUNCHER ANTIGO)",func():
 		var cf=ConfigFile.new()
 		cf.set_value("github","token",input.text.strip_edges())
 		cf.save("user://update_config.cfg")
@@ -416,7 +426,7 @@ func show_settings() -> void:
 	)
 	button(v,"REMOVER TOKEN",func():
 		DirAccess.remove_absolute("user://update_config.cfg")
-		update_label.text="Acesso removido. O jogo permanece offline."
+		update_label.text="Token removido. O novo instalador atualiza sem credenciais."
 	)
 	button(v,"FECHAR PARA ATUALIZAR",func(): get_tree().quit(),true)
 	update_label=text_label(v,"Campanha e progresso funcionam sem internet.",16,Color("#b6d3c9"))
@@ -488,6 +498,11 @@ func start_stage(which: int, restore: bool = false) -> void:
 	actor_cfg=profile.characters[0].duplicate()
 	weapon=M.STATS[int(actor_cfg.weapon)]
 	actor=M.soldier(actor_cfg)
+	V.contact(actor,.74)
+	var selector=TorusMesh.new()
+	selector.inner_radius=.64;selector.outer_radius=.69;selector.rings=24;selector.ring_segments=8
+	var player_ring=M.shape(actor,selector,Vector3(0,.055,0),M.mat(Color("#7cc9ce"),0,.45))
+	player_ring.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	actor.position=Vector3(world.center(5),0,5)
 	scene_world.add_child(actor)
 	max_shield=[70.,100.,85.,60.][int(actor_cfg.suit)]
@@ -507,6 +522,7 @@ func start_stage(which: int, restore: bool = false) -> void:
 	for i in range(roster.size()):
 		var id=roster[i]
 		var n=M.soldier(profile.characters[id],id>=3)
+		V.contact(n,.68)
 		n.position=actor.position+Vector3((i%2*2-1)*1.4,0,2.0+i*.36)
 		scene_world.add_child(n)
 		team.append({"node":n,"id":id,"cd":0.0,"injured":false})
@@ -719,17 +735,28 @@ func melee() -> void:
 	var fx=M.shape(scene_world,mesh,actor.position+Vector3(0,.9,0),M.mat(Color("#f5aa55"),0,1.4))
 	effects.append({"node":fx,"time":.18})
 func muzzle_flash(at: Vector3) -> void:
-	var fx=M.ellipsoid(scene_world,at,Vector3(.18,.19,.21),M.mat(Color("#ffdb9a"),0,2.0),6)
-	effects.append({"node":fx,"time":.055})
+	var fx=M.ellipsoid(scene_world,at,Vector3(.19,.20,.33),M.mat(Color("#fff1c4"),0,2.8),8)
+	effects.append({"node":fx,"time":.065,"expand":1.8})
+	var halo=M.ellipsoid(scene_world,at,Vector3(.33,.30,.48),M.mat(Color(1.0,.52,.15,.32),0,1.3),8)
+	effects.append({"node":halo,"time":.05,"expand":3.0})
 	var l=OmniLight3D.new();l.position=at;l.light_color=Color("#ffe0ac");l.light_energy=2.3;l.omni_range=4
 	scene_world.add_child(l);effects.append({"node":l,"time":.06})
 func sparks(at: Vector3,col: Color=Color("#ffbb76")) -> void:
-	for i in range(3):
-		var fx=M.ellipsoid(scene_world,at+Vector3(rng.randf_range(-.25,.25),rng.randf_range(-.15,.2),rng.randf_range(-.25,.25)),Vector3(.075,.12,.075),M.mat(col,0,.5),5)
-		effects.append({"node":fx,"time":rng.randf_range(.10,.25)})
+	for i in range(4):
+		var vel=Vector3(rng.randf_range(-2.7,2.7),rng.randf_range(.55,3.4),rng.randf_range(-2.7,2.7))
+		var fx=M.limb(scene_world,at,at+vel.normalized()*.21,.033,M.mat(col,0,1.45))
+		effects.append({"node":fx,"time":rng.randf_range(.12,.27),"velocity":vel})
+
 func update_effects(delta: float) -> void:
 	for i in range(effects.size()-1,-1,-1):
 		effects[i].time-=delta
+		if effects[i].time>0 and is_instance_valid(effects[i].node):
+			var fx=effects[i]
+			if fx.has("velocity"):
+				fx.node.position+=fx.velocity*delta
+				fx.velocity.y-=delta*9.0
+			if fx.has("expand"):
+				fx.node.scale*=1.0+float(fx.expand)*delta
 		if effects[i].time<=0:
 			if is_instance_valid(effects[i].node):effects[i].node.queue_free()
 			effects.remove_at(i)
@@ -764,6 +791,7 @@ func update_team(delta: float) -> void:
 				t.cd=maxf(.24,float(ally_weapon.delay)*2.6)+rng.randf_range(0,.16)
 func spawn_enemy(kind: int,position_at: Vector3) -> void:
 	var n=M.alien(kind)
+	V.contact(n,.83 if kind!=3 else .88)
 	n.position=world.move_pos(position_at,position_at)
 	scene_world.add_child(n)
 	var h=[38.,54.,105.,650.,78.][kind]

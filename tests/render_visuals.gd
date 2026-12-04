@@ -2,7 +2,7 @@ extends SceneTree
 func _initialize() -> void:
 	call_deferred("run")
 func capture(file: String) -> void:
-	for i in range(4):await process_frame
+	for i in range(8):await process_frame
 	await RenderingServer.frame_post_draw
 	var img=root.get_texture().get_image()
 	if img!=null and not img.is_empty():
@@ -21,5 +21,11 @@ func run() -> void:
 		game.track_camera(game.actor.position,1,true)
 		game.spawn_wave()
 		await capture("Eryndor-Fase-%d.png"%(i+1))
+	game.start_stage(1)
+	game.stage_progress=3
+	game.actor.position=game.target_point()+Vector3(0,0,4.0)
+	game.track_camera(game.actor.position,1,true)
+	game.spawn_wave()
+	await capture("Eryndor-Rainha.png")
 	print("ERYNDOR_VISUALS_DONE")
 	quit()

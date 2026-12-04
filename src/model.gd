@@ -12,6 +12,7 @@ const STATS = [
 	{"mag":18,"reserve":108,"damage":36,"delay":0.33,"spread":0.014,"pellets":1,"reload":1.65,"range":29.0}
 ]
 static var materials: Dictionary = {}
+static var meshes: Dictionary = {}
 static func mat(color: Color, metal: float = 0.0, emission: float = 0.0, rough: float = 0.82) -> StandardMaterial3D:
 	var key = str(color) + str(metal) + str(emission) + str(rough)
 	if not materials.has(key):
@@ -37,28 +38,40 @@ static func shape(p: Node3D, mesh: Mesh, pos: Vector3, material: Material) -> Me
 	return n
 
 static func box(p: Node3D, pos: Vector3, size: Vector3, m: Material) -> MeshInstance3D:
-	var s = BoxMesh.new()
-	s.size = size
-	return shape(p,s,pos,m)
+	var key = "box:"+str(size)
+	if not meshes.has(key):
+		var s = BoxMesh.new()
+		s.size = size
+		meshes[key] = s
+	return shape(p,meshes[key],pos,m)
 
 static func ellipsoid(p: Node3D, pos: Vector3, size: Vector3, m: Material, segments: int = 10) -> MeshInstance3D:
-	var s = SphereMesh.new()
-	s.radius = 1.0
-	s.height = 2.0
-	s.radial_segments = segments
-	s.rings = 5
-	var n = shape(p,s,pos,m)
+	var key = "sphere:%d"%segments
+	if not meshes.has(key):
+		var s = SphereMesh.new()
+		s.radius = 1.0
+		s.height = 2.0
+		s.radial_segments = segments
+		s.rings = maxi(5,segments/2)
+		meshes[key] = s
+	var n = shape(p,meshes[key],pos,m)
 	n.scale = size
 	return n
 
 static func tube(p: Node3D, pos: Vector3, top: float, bottom: float, height: float, m: Material, sides: int = 9) -> MeshInstance3D:
-	var s = CylinderMesh.new()
-	s.top_radius = top
-	s.bottom_radius = bottom
-	s.height = height
-	s.radial_segments = sides
-	s.rings = 1
-	return shape(p,s,pos,m)
+	var ratio = snappedf(top/maxf(bottom,.001),.025)
+	var key = "tube:%.3f:%d"%[ratio,sides]
+	if not meshes.has(key):
+		var s = CylinderMesh.new()
+		s.top_radius = ratio
+		s.bottom_radius = 1.0
+		s.height = 1.0
+		s.radial_segments = sides
+		s.rings = 1
+		meshes[key] = s
+	var n = shape(p,meshes[key],pos,m)
+	n.scale = Vector3(bottom,height,bottom)
+	return n
 
 static func limb(p: Node3D, a: Vector3, b: Vector3, radius: float, m: Material) -> MeshInstance3D:
 	var n = tube(p,(a+b)*0.5,radius*0.82,radius,a.distance_to(b),m)
@@ -75,10 +88,10 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 	var helmet = int(config.get("helmet",0)) % HELMETS.size()
 	var weapon = int(config.get("weapon",0)) % WEAPONS.size()
 	var dark = mat(Color("#172128"),0.12)
-	var armor = mat(col,0.35)
-	var edge = mat(col.lightened(0.24),0.4)
+	var armor = mat(col.lightened(.12),0.30,0,.53)
+	var edge = mat(col.lightened(0.36),0.35,0,.44)
 	var straps = mat(Color("#3b3c35"))
-	var glass = mat(Color("#75e2db"),0.4,0.55)
+	var glass = mat(Color("#9dfbf2"),0.35,0.85,.20)
 	var skin = mat(Color("#b5917d"))
 	var pants = mat(col.darkened(0.42))
 	var bulk = 1.17 if suit == 1 else (0.94 if suit == 3 else 1.0)
@@ -89,6 +102,14 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 	ellipsoid(body,Vector3(0,1.13,0),Vector3(.35*bulk,.42,.235),dark)
 	box(body,Vector3(0,1.25,-.19),Vector3(.56*bulk,.45,.15),armor)
 	box(body,Vector3(0,1.33,-.28),Vector3(.30,.17,.035),edge)
+	for i in [-1,1]:
+		var plate=box(body,Vector3(i*.18,1.32,-.268),Vector3(.25*bulk,.28,.095),armor)
+		plate.rotation.z = i*.13
+		box(body,Vector3(i*.225,1.25,-.325),Vector3(.06,.16,.026),dark)
+		box(body,Vector3(i*.17,1.42,-.326),Vector3(.095,.034,.023),edge)
+	for k in range(3):
+		box(body,Vector3(0,1.025+k*.058,-.291),Vector3(.31,.027,.07),dark)
+	box(body,Vector3(0,1.36,-.338),Vector3(.085,.04,.035),glass)
 	box(body,Vector3(0,1.05,-.23),Vector3(.49,.11,.10),straps)
 	box(body,Vector3(0,.93,0),Vector3(.58,.14,.31),dark)
 	for i in [-1,1]:
@@ -104,7 +125,12 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		var arm = Node3D.new()
 		arm.position = Vector3(i*.39*bulk,1.42,0)
 		body.add_child(arm)
-		ellipsoid(arm,Vector3.ZERO,Vector3(.19*bulk,.175,.20),armor)
+		ellipsoid(arm,Vector3.ZERO,Vector3(.21*bulk,.195,.22),armor,14)
+		var pauldron = box(arm,Vector3(i*.07,.055,-.055),Vector3(.25*bulk,.17,.31),edge)
+		pauldron.rotation.z = -i*.26
+		box(arm,Vector3(i*.18,.02,-.04),Vector3(.035,.09,.20),dark)
+		if not civilian:
+			box(arm,Vector3(i*.19,.035,-.05),Vector3(.025,.04,.10),glass)
 		limb(arm,Vector3(0,-.06,0),Vector3(i*.03,-.26,-.12),.105,pants)
 		limb(arm,Vector3(i*.03,-.26,-.12),Vector3(-i*.11,-.27,-.43),.106,armor)
 		ellipsoid(arm,Vector3(-i*.11,-.27,-.43),Vector3(.105,.09,.12),dark)
@@ -114,11 +140,17 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 	for i in [-1,1]:
 		box(body,Vector3(i*.16,1.25,.42),Vector3(.12,.36,.08),armor)
 		box(body,Vector3(i*.15,1.39,.47),Vector3(.07,.09,.018),glass)
+		for k in range(3):
+			box(body,Vector3(i*.16,1.13+k*.055,.465),Vector3(.095,.018,.02),straps)
+		box(body,Vector3(i*.25,1.05,.29),Vector3(.12,.26,.20),armor)
 	tube(body,Vector3(0,1.55,0),.18,.22,.11,dark)
-	ellipsoid(body,Vector3(0,1.77,0),Vector3(.215,.25,.205),skin if helmet == 2 or civilian else armor)
+	ellipsoid(body,Vector3(0,1.77,0),Vector3(.215,.25,.205),skin if helmet == 2 or civilian else armor,18)
 	if helmet != 2 and not civilian:
 		ellipsoid(body,Vector3(0,1.78,-.165),Vector3(.207,.12,.073),dark)
 		box(body,Vector3(0,1.80,-.229),Vector3(.32,.052,.025),glass)
+		for i in [-1,1]:
+			box(body,Vector3(i*.18,1.79,-.146),Vector3(.06,.11,.14),dark)
+			box(body,Vector3(i*.14,1.93,.01),Vector3(.07,.045,.19),edge)
 		box(body,Vector3(0,1.66,-.14),Vector3(.27,.11,.13),edge)
 		if helmet == 1:
 			for i in [-1,1]:
@@ -137,6 +169,11 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		var length = [.70,.76,.44,.92][weapon]
 		box(gun,Vector3(0,0,-length*.25),Vector3(.18,.16,length*.8),dark)
 		box(gun,Vector3(0,.085,-.10),Vector3(.15,.06,length*.50),edge)
+		box(gun,Vector3(0,-.01,.16),Vector3(.15,.13,.29),armor)
+		for k in range(4):
+			box(gun,Vector3(0,.105,-.11-k*.064),Vector3(.16,.035,.035),dark)
+		for i in [-1,1]:
+			box(gun,Vector3(i*.093,0,-length*.27),Vector3(.018,.09,length*.42),armor)
 		var barrel = tube(gun,Vector3(0,0,-length*.76),.043,.053,length*.57,dark)
 		barrel.rotation.x = PI/2
 		box(gun,Vector3(0,-.14,-.10),Vector3(.13,.24,.165),armor)
@@ -153,14 +190,21 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 static func alien(kind: int) -> Node3D:
 	var root = Node3D.new()
 	var scale_factor = [0.64,0.9,1.24,5.5,0.80][kind]
-	var shell = mat([Color("#645747"),Color("#69604c"),Color("#645b59"),Color("#4e3839"),Color("#57565d")][kind],.18)
+	var shell = mat([Color("#a58b5d"),Color("#8e6348"),Color("#95745f"),Color("#86514d"),Color("#7a8c74")][kind],.23,0,.42)
 	var black = mat(Color("#252027"),.12)
 	var gem = mat(Color("#e56d35") if kind != 4 else Color("#b7f37e"),.2,1.1)
 	var body = Node3D.new()
 	body.name = "Body"
 	root.add_child(body)
 	var h = .64 if kind != 0 else .97
-	ellipsoid(body,Vector3(0,h,.12),Vector3(.48,.32,.78),shell)
+	ellipsoid(body,Vector3(0,h,.12),Vector3(.48,.32,.78),shell,16)
+	var ridge = mat(Color("#d09a66") if kind != 4 else Color("#a0bf89"),.22,0,.48)
+	for i in range(5):
+		var z = -.28+i*.235
+		for side in [-1,1]:
+			var rib=ellipsoid(body,Vector3(side*.29,h+.195,z),Vector3(.23,.13,.14),ridge,10)
+			rib.rotation.y=side*.44
+			limb(body,Vector3(side*.27,h+.22,z),Vector3(side*.53,h+.38,z+.10),.043,black)
 	ellipsoid(body,Vector3(0,h-.08,-.56),Vector3(.37,.28,.39),black)
 	for i in range(4):
 		var z = -.33 + i*.30
@@ -175,8 +219,10 @@ static func alien(kind: int) -> Node3D:
 			limb(body,b,c,.07,black)
 		ellipsoid(body,Vector3(side*.22,h+.02,-.80),Vector3(.09,.08,.09),gem)
 		limb(body,Vector3(side*.18,h-.11,-.67),Vector3(side*.40,h-.16,-1.11),.085,shell)
+		limb(body,Vector3(side*.40,h-.16,-1.11),Vector3(side*.23,h-.12,-1.32),.055,black)
+		ellipsoid(body,Vector3(side*.33,h+.10,-.59),Vector3(.10,.09,.12),gem,10)
 		if kind == 0 or kind == 3:
-			var wing = ellipsoid(body,Vector3(side*.87,h+.16,.16),Vector3(.86,.04,.53),mat(Color("#67534b"),.26))
+			var wing = ellipsoid(body,Vector3(side*.87,h+.16,.16),Vector3(.86,.04,.53),mat(Color("#997a5b"),.28,0,.36))
 			wing.name = "WingL" if side == -1 else "WingR"
 			wing.rotation.z = side*.22
 	if kind == 3:
@@ -186,7 +232,12 @@ static func alien(kind: int) -> Node3D:
 				w.scale.x*=1.75
 				w.position.x*=1.6
 		for i in range(5):
-			ellipsoid(body,Vector3(0,h+.15,.58+i*.22),Vector3(.39+.06*i,.29,.31),shell)
+			ellipsoid(body,Vector3(0,h+.15,.58+i*.22),Vector3(.39+.06*i,.29,.31),shell,14)
+			for side in [-1,1]:
+				limb(body,Vector3(side*.31,h+.27,.48+i*.22),Vector3(side*.62,h+.60,.60+i*.24),.065,ridge)
+		for side in [-1,1]:
+			limb(body,Vector3(side*.27,h+.16,-.65),Vector3(side*.69,h+.65,-.85),.11,shell)
+			limb(body,Vector3(side*.69,h+.65,-.85),Vector3(side*.91,h+.38,-1.28),.065,black)
 		root.scale = Vector3.ONE * scale_factor
 		root.scale.y = 2.5
 	else:

@@ -36,11 +36,8 @@ func _ready() -> void:
 		open_game()
 		return
 	mount_previous()
-	var auth=ConfigFile.new()
-	if auth.load("user://update_config.cfg")==OK:
-		var token=str(auth.get_value("github","token","")).strip_edges()
-		if not token.is_empty():
-			await check_update(token)
+	# Eryndor is now public; no account or token is needed for new installations.
+	await check_update()
 	open_game()
 func mount_previous() -> void:
 	if cfg.load(META)==OK:
@@ -127,12 +124,12 @@ func fetch(url: String, headers: PackedStringArray, limit: int, timeout: float, 
 		if length>=0 and received!=length:return {}
 		return {"bytes":buffer,"size":received}
 	return {}
-func check_update(token: String) -> void:
+func check_update() -> void:
 	label.text="Verificando versões do GitHub..."
-	var auth=PackedStringArray(["Authorization: Bearer "+token,"Accept: application/vnd.github+json","X-GitHub-Api-Version: 2022-11-28","User-Agent: Eryndor-Launcher"])
+	var auth=PackedStringArray(["Accept: application/vnd.github+json","X-GitHub-Api-Version: 2022-11-28","User-Agent: Eryndor-Launcher"])
 	var response=await fetch("https://api.github.com/repos/"+REPO+"/releases/latest",auth,1024*1024,7.0)
 	if response.is_empty():
-		label.text="Sem conexão ou autorização. Iniciando offline."
+		label.text="Sem conexão. Iniciando offline."
 		return
 	var data=JSON.parse_string(response.bytes.get_string_from_utf8())
 	if not data is Dictionary:return
@@ -142,14 +139,17 @@ func check_update(token: String) -> void:
 	var hash=str(manifest.get("sha256","")).to_lower()
 	if build<=build_number or int(manifest.get("abi",0))!=ABI or hash.length()!=64:
 		return
-	var asset_id=0
+	var asset_url=""
+	var prefix="https://github.com/"+REPO+"/releases/download/"
 	for asset in data.get("assets",[]):
 		if asset.get("name")=="eryndor-patch.pck" and int(asset.get("size",MAX_PACK+1))<=MAX_PACK:
-			asset_id=int(asset.get("id",0))
-	if asset_id<=0:return
-	var headers=PackedStringArray(["Authorization: Bearer "+token,"Accept: application/octet-stream","X-GitHub-Api-Version: 2022-11-28","User-Agent: Eryndor-Launcher"])
+			var candidate=str(asset.get("browser_download_url",""))
+			if candidate.begins_with(prefix) and candidate.ends_with("/eryndor-patch.pck"):
+				asset_url=candidate
+	if asset_url.is_empty():return
+	var headers=PackedStringArray(["User-Agent: Eryndor-Launcher","Accept: application/octet-stream"])
 	var pending="user://eryndor-incoming.pck"
-	var result=await fetch("https://api.github.com/repos/"+REPO+"/releases/assets/"+str(asset_id),headers,MAX_PACK,110.0,pending)
+	var result=await fetch(asset_url,headers,MAX_PACK,110.0,pending)
 	if result.is_empty() or not FileAccess.file_exists(pending) or FileAccess.get_sha256(pending)!=hash:
 		DirAccess.remove_absolute(pending);label.text="Atualização incompleta. Usando a versão local.";return
 	var destination=pack_path(build)

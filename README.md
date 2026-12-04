@@ -1,5 +1,5 @@
 # ERYNDOR — Primeiro Contato
-**Versão 0.1.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 0.2.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
 Adaptação original do universo criado por Wesley. Campanha linear, câmera ortográfica elevada, tela vertical e combate de mira independente. Sem mapas aleatórios. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final, vozes ou animação esquelética).
 
@@ -17,11 +17,19 @@ Adaptação original do universo criado por Wesley. Campanha linear, câmera ort
 3. Teste automático: `godot --headless --editor --import --quit` e `godot --headless -- --smoke`. Use diretório de perfil temporário para testes.
 
 ## Builds e atualização
-Cada push na branch main dispara o workflow Build Eryndor: testa a campanha, gera APK e build Windows, exporta PCK e publica release privada com manifesto SHA-256. Arquivos: Eryndor.apk, Eryndor-Windows.zip, eryndor-patch.pck e manifest.json.
+Cada push na branch main dispara o workflow Build Eryndor: testa a campanha, gera APK e build Windows, exporta PCK e publica release pública com manifesto SHA-256. Arquivos: Eryndor.apk, Eryndor-Windows.zip, eryndor-patch.pck e manifest.json.
 
-Para instalar, entre na conta GitHub autorizada e baixe a versão em **Releases**. O APK inicial é instalação manual. O PCK não exige reinstalar o APK: o launcher confere builds e ABI do manifesto, baixa e verifica SHA-256, monta o pack em arquivo separado, conserva o perfil e usa o conteúdo local offline quando não há conexão. O launcher é estável; mudanças de motor/launcher/ABI exigem instalador novo.
+Para instalar, baixe a versão em **Releases**, sem login. O APK inicial é instalação manual. O PCK não exige reinstalar o APK: o launcher confere builds e ABI do manifesto, baixa e verifica SHA-256, monta o pack em arquivo separado, conserva o perfil e usa o conteúdo local offline quando não há conexão. O launcher é estável; mudanças de motor/launcher/ABI exigem instalador novo.
 
-O repositório é privado para preservar a história inédita. Para atualização automática, configure no menu Configurações um token **fine-grained** do GitHub limitado somente ao repositório Eryndor, permissão **Contents: Read-only** (além de Metadata). Não compartilhe o token no chat nem o inclua em commits. O token é guardado no armazenamento de dados local do jogo, não criptografado, e pode ser revogado/removido a qualquer momento. O launcher envia a credencial apenas à API do GitHub e não a redireciona aos servidores de download. Sem token, o jogo funciona offline.
+O repositório é público. O instalador 0.2.0 consulta a release pública automaticamente ao iniciar e verifica o PCK sem credenciais. O launcher embutido no 0.1.0 continua precisando de um token fine-grained opcional de leitura de Contents do repositório para receber o primeiro patch sem reinstalar. Nunca compartilhe um token no chat ou inclua-o em commits. O progresso permanece em user://profile.json; atualizações de conteúdo não alteram esse perfil.
+
+### 0.2.0 · Revisão de arte
+- Solo procedural com trilhas de terra, musgo, umidade, pedra e placas industriais.
+- Floresta com árvores de copas irregulares, raízes, folhagens e samambaias; caverna com cristais e ninho; nave com painéis, tubulações, faixas de segurança e consoles.
+- Armaduras táticas e armamentos com peças adicionais; carapaças e mandíbulas alienígenas mais detalhadas.
+- Novas sombras de contato, iluminação, contraste, indicador do jogador e efeitos de disparo.
+- Cache de malhas e lotes MultiMesh por setor para reduzir o trabalho de renderização de cenários.
+- Campanha, armas, habilidades e perfil existentes preservados.
 
 **Assinatura:** sem os secrets ERYNDOR_KEYSTORE_BASE64, ERYNDOR_KEY_ALIAS e ERYNDOR_KEY_PASSWORD, o CI gera APK debug com chave temporária. Atualizações de conteúdo continuam funcionando. Para substituição de APK sem desinstalar, configure uma chave estável antes de distribuir a versão definitiva. Nunca versione a chave privada.
 
