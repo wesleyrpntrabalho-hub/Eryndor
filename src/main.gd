@@ -190,6 +190,7 @@ func track_camera(target: Vector3, delta: float, instant: bool = false) -> void:
 	var target_point = target+Vector3(0,0,-3.9)
 	var pos = target_point+Vector3(0,18,14)
 	camera.position = pos if instant else camera.position.lerp(pos,minf(delta*7,1))
+	if mode=="play":camera.size=lerpf(camera.size,39.0 if active_stage==1 and stage_progress>=3 else 25.5,minf(delta*3,1))
 	camera.look_at(camera.position-Vector3(0,18,14),Vector3.UP)
 
 func text_label(parent: Control, value: String, size: int = 20, color: Color = Color("#dce9e9"), align: int = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
@@ -680,7 +681,7 @@ func shoot(origin: Vector3, dir: Vector3, reach: float, damage: float, ally: boo
 		offset.y=0
 		var along=offset.dot(dir)
 		if along<0 or along>nearest:continue
-		var radius=2.2 if e.kind==3 else (.63 if e.kind==0 else .78)
+		var radius=4.1 if e.kind==3 else (.63 if e.kind==0 else .78)
 		if (offset-dir*along).length()<radius:
 			chosen=e;nearest=along
 	var end=origin+dir*maxf(nearest,.04)
@@ -694,6 +695,7 @@ func damage_enemy(e: Dictionary, damage: float) -> void:
 	if e.kind==3 and queen_injured and charges.size()<2:damage*=.12
 	if e.kind==3 and charges.size()==2 and blast_timer>0:damage*=.35
 	e.hp-=damage
+	if e.kind==3 and (not queen_injured or charges.size()<2 or blast_timer>0):e.hp=maxf(26,e.hp)
 	if e.kind==3 and e.hp<=e.max_hp*.55 and not queen_injured:
 		queen_injured=true
 		for t in team:
@@ -757,8 +759,9 @@ func update_team(delta: float) -> void:
 			if not enemy.is_empty():
 				var dir=(enemy.node.position-n.position).normalized()
 				n.rotation.y=atan2(-dir.x,-dir.z)
-				shoot(n.position+Vector3(0,1.12,0),dir,12,8 if enemy.kind!=3 else 5,true)
-				t.cd=.39+rng.randf_range(0,.2)
+				var ally_weapon=M.STATS[int(profile.characters[t.id].weapon)]
+				shoot(n.position+Vector3(0,1.12,0),dir,float(ally_weapon.range),float(ally_weapon.damage)*(.4 if enemy.kind!=3 else .25),true)
+				t.cd=maxf(.24,float(ally_weapon.delay)*2.6)+rng.randf_range(0,.16)
 func spawn_enemy(kind: int,position_at: Vector3) -> void:
 	var n=M.alien(kind)
 	n.position=world.move_pos(position_at,position_at)
@@ -800,7 +803,7 @@ func update_enemies(delta: float) -> void:
 		var dist=diff.length()
 		var dir=diff.normalized()
 		var speed=[4.25,3.4,2.6,2.0,4.1][kind]
-		var reach=2.8 if kind==3 else 1.15
+		var reach=5.2 if kind==3 else 1.15
 		if kind==3 and sin(elapsed*1.5)>.72:speed=5.7
 		if dist>reach:
 			n.position=world.move_pos(n.position,n.position+dir*speed*delta,.55 if kind!=3 else 1.45)
@@ -826,7 +829,7 @@ func hurt(amount: float) -> void:
 	play_sound("hit")
 func create_charges() -> void:
 	var p=Vector3(world.center(world.end_z+8),0,world.end_z+8)
-	for pos in [p+Vector3(-4,0,0),p+Vector3(4,0,-2)]:
+	for pos in [p+Vector3(-6.0,0,-2),p+Vector3(6.0,0,-4)]:
 		var n=Node3D.new()
 		scene_world.add_child(n);n.position=pos
 		M.box(n,Vector3(0,.2,0),Vector3(.7,.4,.7),M.mat(Color("#b17d47"),.35))

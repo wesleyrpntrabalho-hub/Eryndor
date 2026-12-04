@@ -152,7 +152,7 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 
 static func alien(kind: int) -> Node3D:
 	var root = Node3D.new()
-	var scale_factor = [0.64,0.9,1.24,2.9,0.80][kind]
+	var scale_factor = [0.64,0.9,1.24,5.5,0.80][kind]
 	var shell = mat([Color("#645747"),Color("#69604c"),Color("#645b59"),Color("#4e3839"),Color("#57565d")][kind],.18)
 	var black = mat(Color("#252027"),.12)
 	var gem = mat(Color("#e56d35") if kind != 4 else Color("#b7f37e"),.2,1.1)
@@ -180,10 +180,15 @@ static func alien(kind: int) -> Node3D:
 			wing.name = "WingL" if side == -1 else "WingR"
 			wing.rotation.z = side*.22
 	if kind == 3:
+		for side in ["WingL","WingR"]:
+			var w=body.get_node_or_null(side)
+			if w:
+				w.scale.x*=1.75
+				w.position.x*=1.6
 		for i in range(5):
 			ellipsoid(body,Vector3(0,h+.15,.58+i*.22),Vector3(.39+.06*i,.29,.31),shell)
 		root.scale = Vector3.ONE * scale_factor
-		root.scale.y = 1.8
+		root.scale.y = 2.5
 	else:
 		root.scale = Vector3.ONE * scale_factor
 	return root

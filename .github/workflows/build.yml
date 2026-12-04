@@ -43,6 +43,15 @@ jobs:
           timeout 90 godot --headless -- --smoke 2>&1 | tee /tmp/eryndor-test.log
           grep -q 'ERYNDOR_SMOKE: PASS' /tmp/eryndor-test.log
           ! grep -q 'SCRIPT ERROR' /tmp/eryndor-test.log
+      - name: Capture gameplay previews
+        continue-on-error: true
+        run: |
+          mkdir -p dist
+          if command -v xvfb-run >/dev/null && command -v xauth >/dev/null; then
+            XDG_DATA_HOME="$(mktemp -d)" LIBGL_ALWAYS_SOFTWARE=1 timeout 90 xvfb-run -a -s "-screen 0 1280x1024x24" godot --audio-driver Dummy --rendering-method gl_compatibility --script tests/render_visuals.gd
+          else
+            echo "Software display unavailable"
+          fi
       - name: Set build revision
         run: |
           echo "BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
@@ -106,9 +115,12 @@ jobs:
             dist/Eryndor-Windows.zip
             dist/eryndor-patch.pck
             dist/manifest.json
+            dist/*.png
       - name: Publish private release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "content-$BUILD" dist/Eryndor.apk dist/Eryndor-Windows.zip dist/eryndor-patch.pck dist/manifest.json --target "$GITHUB_SHA" --title "Eryndor 0.1.0 • conteúdo $BUILD" --notes-file dist/manifest.json --latest
+          files=(dist/Eryndor.apk dist/Eryndor-Windows.zip dist/eryndor-patch.pck dist/manifest.json)
+          for preview in dist/Eryndor-*.png; do [ ! -s "$preview" ] || files+=("$preview"); done
+          gh release create "content-$BUILD" "${files[@]}" --target "$GITHUB_SHA" --title "Eryndor 0.1.0 • conteúdo $BUILD" --notes-file dist/manifest.json --latest

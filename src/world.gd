@@ -71,9 +71,10 @@ func build(which: int, menu: bool = false) -> void:
 			if iz%5 == 0:
 				M.box(self,Vector3(cx,-.019,z),Vector3(rng.randf_range(2,8),.028,.8),M.mat(Color("#243a3a"),.35,0,.22))
 		else:
+			var room_widen = clampf((end_z+23-z)*.85,0,13)
 			for side in [-1,1]:
-				stone(Vector3(cx+side*rng.randf_range(7.0,9.9),0,z),rng.randf_range(1.3,2.6),rock,true)
-				stone(Vector3(cx+side*rng.randf_range(11,15.8),0,z),rng.randf_range(2.2,3.7),dark,true)
+				stone(Vector3(cx+side*(rng.randf_range(7.0,9.9)+room_widen),0,z),rng.randf_range(1.3,2.6),rock,true)
+				stone(Vector3(cx+side*(rng.randf_range(11,15.8)+room_widen),0,z),rng.randf_range(2.2,3.7),dark,true)
 			if iz%3 == 0 and z > end_z+18:
 				stone(Vector3(cx+rng.randf_range(-5,5),0,z),rng.randf_range(.3,.7),rock,false)
 			if iz%5 == 0:
@@ -213,7 +214,7 @@ func queen_arena() -> void:
 	var p = Vector3(center(end_z),0,end_z)
 	for i in range(9):
 		var a = i*TAU/9
-		eggs(p+Vector3(cos(a)*5.7,0,sin(a)*4.7))
+		eggs(p+Vector3(cos(a)*13.2,0,sin(a)*7.3))
 	lamp(p+Vector3(0,1,-4),Color("#dd854c"),12)
 
 func android_chamber() -> void:
@@ -252,6 +253,7 @@ func move_pos(old: Vector3, desired: Vector3, radius: float=.35) -> Vector3:
 	p.z = clampf(p.z,end_z-2,12.0)
 	var c = center(p.z)
 	var margin = 7.7 if stage != 2 else 6.65
+	if stage==1:margin+=clampf((end_z+23-p.z)*.85,0,13)
 	p.x = clampf(p.x,c-margin+radius,c+margin-radius)
 	for b in barriers:
 		var d = Vector2(p.x-b[0].x,p.z-b[0].z)
