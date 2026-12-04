@@ -1,0 +1,9 @@
+.godot/
+dist/
+build_info.json
+*.keystore
+*.apk
+*.pck
+*.exe
+*.zip
+*.tmp

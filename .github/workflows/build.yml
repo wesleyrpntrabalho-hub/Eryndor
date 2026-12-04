@@ -1,0 +1,114 @@
+name: Build Eryndor
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: eryndor-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GODOT_VERSION: '4.7.2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download Godot and matching templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl -fL --retry 3 "$ROOT/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install -m755 "/tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
+          curl -fL --retry 3 "$ROOT/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o /tmp/templates.zip
+          unzip -q /tmp/templates.zip -d /tmp/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          cp -a /tmp/godot/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+          godot --version
+      - name: Import and verify campaign
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$(mktemp -d)"
+          # Templates remain in the original data directory; tests do not need them.
+          godot --headless --editor --import --quit
+          timeout 90 godot --headless -- --smoke 2>&1 | tee /tmp/eryndor-test.log
+          grep -q 'ERYNDOR_SMOKE: PASS' /tmp/eryndor-test.log
+          ! grep -q 'SCRIPT ERROR' /tmp/eryndor-test.log
+      - name: Set build revision
+        run: |
+          echo "BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          printf '{"build":%s,"abi":1,"version":"0.1.0"}\n' "$GITHUB_RUN_NUMBER" > build_info.json
+          sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" export_presets.cfg
+      - name: Configure Android SDK and signing
+        shell: bash
+        env:
+          SIGNING_KEY_B64: ${{ secrets.ERYNDOR_KEYSTORE_BASE64 }}
+          SIGNING_ALIAS: ${{ secrets.ERYNDOR_KEY_ALIAS }}
+          SIGNING_PASS: ${{ secrets.ERYNDOR_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?Android SDK unavailable}"
+          if [ ! -x "$ANDROID_HOME/build-tools/35.0.1/apksigner" ] || [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+            if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"; fi
+            test -n "$SDKMANAGER"
+            yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;35.0.1" "platforms;android-35"
+          fi
+          mkdir -p "$HOME/.config/godot"
+          KEYSTORE="$RUNNER_TEMP/eryndor.keystore"
+          if [ -n "$SIGNING_KEY_B64" ]; then
+            printf '%s' "$SIGNING_KEY_B64" | base64 -d > "$KEYSTORE"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$SIGNING_ALIAS" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$SIGNING_PASS" >> "$GITHUB_ENV"
+            echo "APK_MODE=release" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Eryndor Debug,O=Eryndor,C=BR"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "APK_MODE=debug" >> "$GITHUB_ENV"
+          fi
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$ANDROID_HOME" "$JAVA_HOME" "$KEYSTORE" > "$HOME/.config/godot/editor_settings-4.7.tres"
+      - name: Export content pack and APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          godot --headless --editor --import --quit
+          godot --headless --export-pack Android dist/eryndor-patch.pck
+          test -s dist/eryndor-patch.pck
+          godot --headless "--export-$APK_MODE" Android dist/Eryndor.apk
+          test -s dist/Eryndor.apk
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify dist/Eryndor.apk
+          SHA="$(sha256sum dist/eryndor-patch.pck | cut -d' ' -f1)"
+          printf '{"build":%s,"abi":1,"sha256":"%s","version":"0.1.0"}\n' "$BUILD" "$SHA" > dist/manifest.json
+      - name: Export Windows
+        run: |
+          godot --headless --export-release Windows dist/Eryndor.exe
+          test -s dist/Eryndor.exe
+          (cd dist && zip -q Eryndor-Windows.zip Eryndor.exe)
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eryndor-build
+          path: |
+            dist/Eryndor.apk
+            dist/Eryndor-Windows.zip
+            dist/eryndor-patch.pck
+            dist/manifest.json
+      - name: Publish private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "content-$BUILD" dist/Eryndor.apk dist/Eryndor-Windows.zip dist/eryndor-patch.pck dist/manifest.json --target "$GITHUB_SHA" --title "Eryndor 0.1.0 • conteúdo $BUILD" --notes-file dist/manifest.json --latest

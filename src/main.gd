@@ -1,0 +1,1047 @@
+extends Node3D
+const M = preload("res://src/model.gd")
+const W = preload("res://src/world.gd")
+const Touch = preload("res://src/touch_overlay.gd")
+const VERSION = "0.1.0"
+const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
+const ROLES = ["Força de Exploração e Combate","Suporte tático","Comandante","Engenharia","Medicina e biologia","Piloto e navegador","Logística e comunicações","Cronista","Registro e apoio"]
+const TITLES = ["KARETH · A TEMPESTADE","VELDRAN · O NINHO","A NAVE ABANDONADA"]
+const TEASERS = ["Escolta científica • Eryndor","Missão B • planeta 12","Missão A • localização desconhecida"]
+const CODEX = [
+	["ERYNDOR","Sistema Saeryn, planeta 4. O mundo natal dos Eryndorianos é vasto, com gravidade elevada, natureza perigosa e tecnologia avançada. A elite concentra poder e riqueza; profissionais modificados biomecanicamente trabalham em regiões hostis.",0],
+	["FORÇA DE EXPLORAÇÃO E COMBATE","Instituição responsável por operações de proteção, exploração e combate. Darian e Brek atuam juntos, com armaduras, armas e aprimoramentos biomecânicos.",0],
+	["KARETH","Região de floresta próxima a instalações de pesquisa fortificadas. Tempestades de deterioração exigem isolamento e protocolos de retorno.",0],
+	["PARASITAS DE KARETH","Organismos parasitas voadores nativos que se deslocam em grupos ao fugir das tempestades. São uma ameaça direta a pesquisadores durante a retirada.",0],
+	["VARKESS","Cargueiro interplanetário independente de aproximadamente 120 metros, adquirido e adaptado pelos sete integrantes oficiais. Possui nave auxiliar inferior de cerca de 30 metros, engenharia, arsenal, ambulatório, ponte e área de carga. Não possui dobra.",1],
+	["SISTEMA SAERYN","Sistema de 12 planetas. A rota da missão B atravessa Nymara, Orvak, Sethyr e Ithar até Veldran. As viagens e a sociedade de outros mundos serão expandidas futuramente.",1],
+	["NYMARA","Planeta oceânico com ilhas portuárias. Criaturas gigantes coexistem com os habitantes. Lysara e Veyra embarcam clandestinamente durante a escala.",1],
+	["ORVAK","Gigante gasoso acobreado, com anéis e 34 luas. Kharon é seu maior polo minerador.",1],
+	["SETHYR","Gigante gasoso e polo industrial e energético. Nhalis é uma grande cidade orbital de reabastecimento e estaleiros.",1],
+	["ITHAR","Mundo congelado, com pequenas colônias penais subterrâneas e metalurgia especializada.",1],
+	["VELDRAN","Planeta 12. Sua única pequena base de superfície, Arken, é ameaçada por um ninho de criaturas nativas. A missão de categoria B exige eliminar a colônia próxima à instalação.",1],
+	["RHAEN","Planeta 11. Base avançada de pesquisa e exploração, de onde parte a missão experimental de reconhecimento interestelar.",2],
+	["DOBRA EXPERIMENTAL","Tecnologia recente e limitada de viagem interestelar. A missão A deve observar um sistema novo sem pousar em seus planetas.",2],
+	["EMBARCAÇÃO DESCONHECIDA","Uma nave colossal aparentemente apagada, detectada pelos sensores após o desvio experimental. A tripulação investiga a estrutura e os organismos que nela se instalaram.",2],
+	["ANDROIDE DETERIORADO","Unidade antiga encontrada na embarcação. Seu funcionamento, origem e registros permanecem desconhecidos.",3]
+]
+var profile: Dictionary = {}
+var active_stage: int = 0
+var mode: String = "menu"
+var unlocked: int = 0
+var picked: int = 0
+var stage_progress: int = 0
+var scene_world: Node3D
+var world
+var camera: Camera3D
+var environment: Environment
+var sun: DirectionalLight3D
+var actor: Node3D
+var actor_cfg: Dictionary
+var preview: Node3D
+var aim = Vector3(0,0,-1)
+var hp: float = 100.0
+var shield: float = 70.0
+var max_shield: float = 70.0
+var ammo: int = 30
+var reserve: int = 180
+var weapon: Dictionary
+var reload_time: float = 0
+var fire_cd: float = 0
+var melee_cd: float = 0
+var flash_time: float = 0
+var hits: int = 0
+var elapsed: float = 0
+var wave_active: bool = false
+var enemies: Array = []
+var team: Array = []
+var effects: Array = []
+var squad_hp: float = 100.0
+var queen_injured: bool = false
+var charges: Array = []
+var blast_timer: float = 0.0
+var charge_nodes: Array = []
+var checkpoint: Dictionary = {}
+var aiming_light: SpotLight3D
+var aim_laser: MeshInstance3D
+var canvas: CanvasLayer
+var ui: Control
+var touch: Control
+var headline: Label
+var objective: Label
+var status: Label
+var ammo_label: Label
+var hint: Label
+var hp_bar: ProgressBar
+var armor_bar: ProgressBar
+var squad_bar: ProgressBar
+var boss_bar: ProgressBar
+var flash_rect: ColorRect
+var pause_panel: Control
+var update_label: Label
+var preview_text: Label
+var options_box: VBoxContainer
+var rng = RandomNumberGenerator.new()
+var mouse_fire: bool = false
+var mouse_pos: Vector2 = Vector2.ZERO
+var next_stage: int = 1
+var cut_index: int = 0
+var cut_pages: Array = []
+var audio: AudioStreamPlayer
+var sound_cache: Dictionary = {}
+var hit_sounds: Array = []
+var last_fps_label = 0.0
+
+func _ready() -> void:
+	rng.randomize()
+	load_profile()
+	canvas = CanvasLayer.new()
+	add_child(canvas)
+	audio = AudioStreamPlayer.new()
+	audio.volume_db = -13
+	add_child(audio)
+	create_sounds()
+	show_menu()
+	if "--smoke" in OS.get_cmdline_user_args():
+		run_smoke.call_deferred()
+
+func default_profile() -> Dictionary:
+	var people: Array = []
+	for i in range(CREW.size()):
+		people.append({"suit": 0 if i<3 else 2,"color": i%M.COLORS.size(),"helmet":0 if i<3 else 2,"weapon":i%M.WEAPONS.size()})
+	people[0] = {"suit":0,"color":1,"helmet":0,"weapon":0}
+	people[1] = {"suit":1,"color":2,"helmet":1,"weapon":0}
+	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true}
+func load_profile() -> void:
+	profile = default_profile()
+	if FileAccess.file_exists("user://profile.json"):
+		var raw = JSON.parse_string(FileAccess.get_file_as_string("user://profile.json"))
+		if raw is Dictionary:
+			for key in profile.keys():
+				if raw.has(key): profile[key] = raw[key]
+	if not profile.characters is Array or profile.characters.size()!=CREW.size():
+		profile = default_profile()
+	for ch in profile.characters:
+		if not ch is Dictionary:
+			profile = default_profile()
+			break
+		for pair in [["suit",4],["color",6],["helmet",3],["weapon",4]]:
+			ch[pair[0]] = clampi(int(ch.get(pair[0],0)),0,pair[1]-1)
+	unlocked = clampi(int(profile.get("unlocked",0)),0,2)
+func save_profile() -> void:
+	profile.unlocked = unlocked
+	var f = FileAccess.open("user://profile.json.tmp",FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(profile))
+		f.close()
+		DirAccess.rename_absolute("user://profile.json.tmp","user://profile.json")
+func reset_ui() -> void:
+	if is_instance_valid(ui):
+		canvas.remove_child(ui)
+		ui.queue_free()
+	ui = Control.new()
+	canvas.add_child(ui)
+	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	touch = null
+	pause_panel = null
+func reset_world() -> void:
+	if is_instance_valid(scene_world):
+		remove_child(scene_world)
+		scene_world.queue_free()
+	scene_world = Node3D.new()
+	add_child(scene_world)
+	enemies.clear()
+	effects.clear()
+	team.clear()
+	charge_nodes.clear()
+	world = null
+	actor = null
+	preview = null
+func setup_light(which: int, showcase: bool = false) -> void:
+	environment = Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color("#0b1720") if which==0 else Color("#080b13")
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = [Color("#b4cbd0"), Color("#c8b2ba"), Color("#acc2db")][which]
+	environment.ambient_light_energy = .70 if which==0 else .52
+	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	# Fog is supported by the chosen GL compatibility renderer.
+	environment.fog_enabled = which==0 and not showcase
+	environment.fog_light_color = Color("#4f6c71")
+	environment.fog_density = .012
+	var env = WorldEnvironment.new()
+	env.environment = environment
+	scene_world.add_child(env)
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-49,-38,0)
+	sun.light_color = [Color("#b7dcdd"),Color("#d9b7c8"),Color("#b7d0e9")][which]
+	sun.light_energy = 1.04 if which==0 or showcase else .54
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 50
+	scene_world.add_child(sun)
+	camera = Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 25.5
+	camera.near = .1
+	camera.far = 130
+	scene_world.add_child(camera)
+	camera.current = true
+func track_camera(target: Vector3, delta: float, instant: bool = false) -> void:
+	var target_point = target+Vector3(0,0,-3.9)
+	var pos = target_point+Vector3(0,18,14)
+	camera.position = pos if instant else camera.position.lerp(pos,minf(delta*7,1))
+	camera.look_at(camera.position-Vector3(0,18,14),Vector3.UP)
+
+func text_label(parent: Control, value: String, size: int = 20, color: Color = Color("#dce9e9"), align: int = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+	var l = Label.new()
+	l.text = value
+	l.add_theme_font_size_override("font_size",size)
+	l.add_theme_color_override("font_color",color)
+	l.horizontal_alignment = align
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+func style(bg: Color, border: Color, width: int=1, radius: int=7) -> StyleBoxFlat:
+	var s = StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(width)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left = 14
+	s.content_margin_right = 14
+	s.content_margin_top = 8
+	s.content_margin_bottom = 8
+	return s
+func button(parent: Control, caption: String, action: Callable, primary: bool = false, height: float = 52) -> Button:
+	var b = Button.new()
+	b.text = caption
+	b.custom_minimum_size.y = height
+	b.add_theme_font_size_override("font_size",20)
+	b.add_theme_color_override("font_color",Color("#def4ee"))
+	b.add_theme_stylebox_override("normal",style(Color("#244b50") if primary else Color(0.04,.09,.13,.92),Color("#80c7bd") if primary else Color("#37505d"),1,5))
+	b.add_theme_stylebox_override("hover",style(Color("#365f60"),Color("#a5d9c9"),1,5))
+	b.add_theme_stylebox_override("pressed",style(Color("#152f38"),Color("#b1e4dd"),2,5))
+	b.add_theme_stylebox_override("disabled",style(Color("#1c262d"),Color("#37464c"),1,5))
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(action)
+	parent.add_child(b)
+	return b
+func layout(parent: Control, x1: float,y1: float,x2: float,y2: float, margins: Vector4=Vector4.ZERO) -> VBoxContainer:
+	var v = VBoxContainer.new()
+	v.anchor_left=x1; v.anchor_top=y1; v.anchor_right=x2; v.anchor_bottom=y2
+	v.offset_left=margins.x; v.offset_top=margins.y; v.offset_right=margins.z; v.offset_bottom=margins.w
+	v.add_theme_constant_override("separation",10)
+	parent.add_child(v)
+	return v
+func panel(parent: Control, x1: float,y1: float,x2: float,y2: float, offsets: Vector4=Vector4.ZERO, opacity: float=.82) -> Panel:
+	var p = Panel.new()
+	p.anchor_left=x1; p.anchor_top=y1; p.anchor_right=x2; p.anchor_bottom=y2
+	p.offset_left=offsets.x; p.offset_top=offsets.y; p.offset_right=offsets.z; p.offset_bottom=offsets.w
+	p.add_theme_stylebox_override("panel",style(Color(.025,.06,.085,opacity),Color(.22,.38,.43,.8),1,7))
+	parent.add_child(p)
+	p.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	return p
+func gradient_overlay() -> void:
+	var rect = TextureRect.new()
+	var g=Gradient.new()
+	g.offsets=PackedFloat32Array([0,.25,.52,.77,1])
+	g.colors=PackedColorArray([Color(.015,.035,.06,.98),Color(.015,.035,.06,.65),Color(.015,.035,.06,0),Color(.015,.035,.06,.63),Color(.015,.035,.06,1)])
+	var tex=GradientTexture2D.new()
+	tex.gradient=g
+	tex.width=16; tex.height=512
+	tex.fill_from=Vector2(0,0); tex.fill_to=Vector2(0,1)
+	rect.texture=tex
+	rect.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui.add_child(rect)
+func showcase(which: int = 0) -> void:
+	reset_world()
+	setup_light(which,true)
+	camera.size=11.0
+	var floor_mesh=PlaneMesh.new()
+	floor_mesh.size=Vector2(24,24)
+	M.shape(scene_world,floor_mesh,Vector3.ZERO,M.mat(Color("#263b45"),.35))
+	var disc=CylinderMesh.new()
+	disc.top_radius=2.75; disc.bottom_radius=2.95; disc.height=.22
+	M.shape(scene_world,disc,Vector3(0,.11,0),M.mat(Color("#50616b"),.6))
+	for i in range(12):
+		var a=i*TAU/12
+		M.box(scene_world,Vector3(cos(a)*2.62,.25,sin(a)*2.62),Vector3(.2,.05,.2),M.mat(Color("#72c4c1"),.35,1.3))
+	for side in [-1,1]:
+		M.box(scene_world,Vector3(side*4.4,1.5,-3),Vector3(1.1,3,1),M.mat(Color("#354b54"),.5))
+		var l=OmniLight3D.new()
+		l.position=Vector3(side*4,2.8,1)
+		l.light_color=Color("#8ad2cc") if side<0 else Color("#df975b")
+		l.light_energy=3
+		l.omni_range=8
+		scene_world.add_child(l)
+	preview = M.soldier(profile.characters[picked],picked>=3)
+	preview.scale=Vector3.ONE*1.7
+	preview.position=Vector3(0,.23,0)
+	preview.rotation.y=PI*.7
+	scene_world.add_child(preview)
+	camera.position=Vector3(0,4.5,8.7)
+	camera.look_at(Vector3(0,1.65,0))
+func show_menu() -> void:
+	mode="menu"
+	picked=0
+	reset_ui()
+	showcase()
+	gradient_overlay()
+	var title=layout(ui,0,0,1,.29,Vector4(28,42,-28,0))
+	text_label(title,"ARQUIVO DE MISSÃO  ·  SAERYN",15,Color("#80c6c1"),HORIZONTAL_ALIGNMENT_CENTER)
+	text_label(title,"E R Y N D O R",45,Color("#e1f3ed"),HORIZONTAL_ALIGNMENT_CENTER)
+	text_label(title,"PRIMEIRO CONTATO",19,Color("#c4b084"),HORIZONTAL_ALIGNMENT_CENTER)
+	text_label(title,"RPG DE AÇÃO • HORROR CÓSMICO",13,Color("#9caeb4"),HORIZONTAL_ALIGNMENT_CENTER)
+	var actions=layout(ui,.055,.63,.945,1,Vector4(0,0,0,-18))
+	var cp=profile.get("checkpoint",{})
+	if cp is Dictionary and not cp.is_empty():
+		button(actions,"CONTINUAR CAMPANHA",func(): start_stage(int(cp.get("stage",0)),true),true)
+	else:
+		button(actions,"INICIAR CAMPANHA",func(): start_stage(0),true)
+	button(actions,"ARSENAL & PERSONALIZAÇÃO",show_wardrobe)
+	button(actions,"CAPÍTULOS",show_chapters)
+	button(actions,"ARQUIVO DO UNIVERSO",show_codex)
+	button(actions,"CONFIGURAÇÕES  /  ATUALIZAÇÕES",show_settings,false,47)
+	text_label(actions,"V"+VERSION+"  •  DESENVOLVIMENTO INICIAL",13,Color("#8199a4"),HORIZONTAL_ALIGNMENT_CENTER)
+func show_chapters() -> void:
+	mode="menu"
+	reset_ui()
+	gradient_overlay()
+	var v=layout(ui,.06,.06,.94,.95)
+	text_label(v,"CAMPANHA",37,Color("#d5ebe7"))
+	text_label(v,"CAPÍTULOS DE ERYNDOR",15,Color("#75c5bf"))
+	for i in range(3):
+		var idx=i
+		var b=button(v,"%02d   %s" % [i+1,TITLES[i]],func(): start_stage(idx),i<=unlocked,71)
+		b.disabled=i>unlocked
+		text_label(v,TEASERS[i] if i<=unlocked else "Conclua o capítulo anterior.",17,Color("#a9bac0"))
+	button(v,"VOLTAR",show_menu)
+func show_wardrobe() -> void:
+	mode="wardrobe"
+	reset_ui()
+	showcase()
+	gradient_overlay()
+	var top=layout(ui,.055,.025,.945,.24)
+	text_label(top,"ARSENAL",37,Color("#e1f3ed"))
+	text_label(top,"PERSONALIZAÇÃO TÁTICA DA TRIPULAÇÃO",14,Color("#83bcb8"))
+	var roster=HBoxContainer.new()
+	top.add_child(roster)
+	button(roster,"‹",func(): picked=posmod(picked-1,CREW.size()); refresh_preview(),false,47)
+	preview_text=text_label(roster,"",20,Color("#e2efeb"),HORIZONTAL_ALIGNMENT_CENTER)
+	preview_text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	button(roster,"›",func(): picked=posmod(picked+1,CREW.size()); refresh_preview(),false,47)
+	var bottom=panel(ui,.035,.53,.965,.98,Vector4.ZERO,.89)
+	options_box=layout(bottom,0,0,1,1,Vector4(14,12,-14,-12))
+	refresh_preview()
+func refresh_preview() -> void:
+	if is_instance_valid(preview): preview.queue_free()
+	preview=M.soldier(profile.characters[picked],picked>=3)
+	preview.position=Vector3(0,.23,0)
+	preview.scale=Vector3.ONE*1.7
+	preview.rotation.y=PI*.7
+	scene_world.add_child(preview)
+	preview_text.text=CREW[picked]+"\n"+ROLES[picked]
+	for child in options_box.get_children():
+		options_box.remove_child(child); child.queue_free()
+	var p=profile.characters[picked]
+	add_option("UNIFORME",M.SUITS,"suit",p,4)
+	add_option("COR DO EQUIPAMENTO",M.PALETTES,"color",p,6)
+	add_option("CAPACETE",M.HELMETS,"helmet",p,3)
+	if picked<3:
+		add_option("ARMA PRINCIPAL",M.WEAPONS,"weapon",p,4)
+		var s=M.STATS[int(p.weapon)]
+		text_label(options_box,"%d tiros  /  %d reserva  ·  dano %d" % [s.mag,s.reserve,s.damage],15,Color("#8eafb7"))
+	else:
+		text_label(options_box,"Função de apoio · equipamento não combatente",16,Color("#8eafb7"))
+	button(options_box,"SALVAR EQUIPAMENTO",func(): save_profile(); show_menu(),true,50)
+func add_option(name: String, values: Array, key: String, p: Dictionary, count: int) -> void:
+	text_label(options_box,name,12,Color("#81aeb4"))
+	var row=HBoxContainer.new()
+	options_box.add_child(row)
+	button(row,"−",func(): p[key]=posmod(int(p[key])-1,count); save_profile(); refresh_preview(),false,36)
+	var l=text_label(row,str(values[int(p[key])]),19,Color("#dcece9"),HORIZONTAL_ALIGNMENT_CENTER)
+	l.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	button(row,"+",func(): p[key]=posmod(int(p[key])+1,count); save_profile(); refresh_preview(),false,36)
+func show_codex() -> void:
+	mode="codex"
+	reset_ui()
+	gradient_overlay()
+	var v=layout(ui,.055,.04,.945,.96)
+	text_label(v,"ARQUIVO DO UNIVERSO",32,Color("#e0edeb"))
+	text_label(v,"Registros desbloqueados com a campanha",16,Color("#83b3b1"))
+	var sc=ScrollContainer.new()
+	sc.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	v.add_child(sc)
+	var list=VBoxContainer.new()
+	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation",14)
+	sc.add_child(list)
+	var tier=3 if profile.get("finished",false) else unlocked
+	for item in CODEX:
+		if item[2]>tier: continue
+		text_label(list,item[0],20,Color("#8ed9d0"))
+		text_label(list,item[1],19,Color("#c5d4d6"))
+	for i in CREW.size():
+		if i>1 and tier<1: continue
+		text_label(list,CREW[i].to_upper(),19,Color("#8ed9d0"))
+		text_label(list,ROLES[i],17)
+	button(v,"VOLTAR",show_menu)
+func show_settings() -> void:
+	mode="settings"
+	reset_ui()
+	gradient_overlay()
+	var p=panel(ui,.04,.09,.96,.9,Vector4.ZERO,.96)
+	var v=layout(p,0,0,1,1,Vector4(20,20,-20,-20))
+	text_label(v,"CONFIGURAÇÕES",30,Color("#def4ed"))
+	text_label(v,"Áudio e atualização do jogo",18,Color("#a4b8bc"))
+	button(v,"SOM: "+("LIGADO" if profile.sound else "DESLIGADO"),func(): profile.sound=not profile.sound; save_profile(); show_settings())
+	text_label(v,"ATUALIZAÇÃO PRIVADA",17,Color("#83c3ba"))
+	text_label(v,"As versões do GitHub são privadas. Use um token de leitura de Contents específico deste repositório. O token fica somente no aparelho; nunca é enviado ao código-fonte.",17)
+	var input=LineEdit.new()
+	input.secret=true
+	input.placeholder_text="Token GitHub (opcional)"
+	input.custom_minimum_size.y=52
+	input.add_theme_font_size_override("font_size",16)
+	v.add_child(input)
+	button(v,"SALVAR ACESSO ÀS VERSÕES",func():
+		var cf=ConfigFile.new()
+		cf.set_value("github","token",input.text.strip_edges())
+		cf.save("user://update_config.cfg")
+		input.clear()
+		update_label.text="Acesso salvo. O jogo verifica a nova versão ao reiniciar."
+	)
+	button(v,"REMOVER TOKEN",func():
+		DirAccess.remove_absolute("user://update_config.cfg")
+		update_label.text="Acesso removido. O jogo permanece offline."
+	)
+	button(v,"FECHAR PARA ATUALIZAR",func(): get_tree().quit(),true)
+	update_label=text_label(v,"Campanha e progresso funcionam sem internet.",16,Color("#b6d3c9"))
+	button(v,"VOLTAR",show_menu)
+
+func bar(parent: Control, col: Color, max_value: float, height: float=10) -> ProgressBar:
+	var b=ProgressBar.new()
+	b.max_value=max_value; b.value=max_value
+	b.show_percentage=false
+	b.custom_minimum_size.y=height
+	b.add_theme_stylebox_override("background",style(Color(.025,.055,.07,.8),Color("#324653"),1,2))
+	b.add_theme_stylebox_override("fill",style(col,col,0,2))
+	parent.add_child(b)
+	return b
+
+func init_hud() -> void:
+	reset_ui()
+	var top=panel(ui,.025,.015,.975,.195,Vector4.ZERO,.87)
+	var v=layout(top,0,0,1,1,Vector4(13,8,-13,-8))
+	v.add_theme_constant_override("separation",4)
+	headline=text_label(v,TITLES[active_stage],21,Color("#dbeae7"))
+	var row=HBoxContainer.new(); v.add_child(row)
+	var lead=VBoxContainer.new();lead.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(lead)
+	text_label(lead,"DARIAN   •   INTEGRIDADE",12,Color("#8eafb4"))
+	hp_bar=bar(lead,Color("#69b99c"),100,10)
+	armor_bar=bar(lead,Color("#6e9dce"),max_shield,7)
+	button(row,"Ⅱ",pause_game,false,44)
+	objective=text_label(v,"",17,Color("#c7dfd7"))
+	status=text_label(v,"",13,Color("#dbb876"))
+	squad_bar=bar(v,Color("#b59c62"),100,6)
+	var bottom=panel(ui,.025,.875,.975,.985,Vector4.ZERO,.88)
+	var br=HBoxContainer.new()
+	br.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	br.offset_left=11;br.offset_right=-11;br.offset_top=10;br.offset_bottom=-10
+	bottom.add_child(br)
+	var ammo_box=VBoxContainer.new()
+	ammo_box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	br.add_child(ammo_box)
+	text_label(ammo_box,M.WEAPONS[int(actor_cfg.weapon)].to_upper(),14,Color("#a2bbbf"))
+	ammo_label=text_label(ammo_box,"",30,Color("#d7eee8"))
+	button(br,"RECARREGAR",reload_weapon,false,51).add_theme_font_size_override("font_size",13)
+	button(br,"LÂMINA",melee,false,51).add_theme_font_size_override("font_size",15)
+	var h=panel(ui,.09,.785,.91,.865,Vector4.ZERO,.63)
+	hint=text_label(h,"",16,Color("#d8dfd3"),HORIZONTAL_ALIGNMENT_CENTER)
+	hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hint.offset_left=11;hint.offset_right=-11;hint.offset_top=7;hint.offset_bottom=-6
+	var boss_panel=panel(ui,.08,.20,.92,.26,Vector4.ZERO,.9)
+	var bv=layout(boss_panel,0,0,1,1,Vector4(12,4,-12,-4))
+	text_label(bv,"RAINHA DO NINHO",14,Color("#e3b295"),HORIZONTAL_ALIGNMENT_CENTER)
+	boss_bar=bar(bv,Color("#cb7657"),100,10)
+	boss_panel.hide()
+	flash_rect=ColorRect.new()
+	flash_rect.color=Color(0.9,.17,.11,0)
+	flash_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	flash_rect.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui.add_child(flash_rect)
+	touch=Touch.new()
+	ui.add_child(touch)
+	update_hud()
+
+func start_stage(which: int, restore: bool = false) -> void:
+	mode="loading"
+	active_stage=clampi(which,0,2)
+	reset_world()
+	setup_light(active_stage)
+	world=W.new()
+	scene_world.add_child(world)
+	world.build(active_stage)
+	actor_cfg=profile.characters[0].duplicate()
+	weapon=M.STATS[int(actor_cfg.weapon)]
+	actor=M.soldier(actor_cfg)
+	actor.position=Vector3(world.center(5),0,5)
+	scene_world.add_child(actor)
+	max_shield=[70.,100.,85.,60.][int(actor_cfg.suit)]
+	hp=100;shield=max_shield;ammo=weapon.mag;reserve=weapon.reserve
+	reload_time=0;fire_cd=0;melee_cd=0;elapsed=0;flash_time=0;hits=0
+	stage_progress=0;wave_active=false;squad_hp=100;queen_injured=false;blast_timer=0;charges=[]
+	aim=Vector3(0,0,-1);mouse_fire=false
+	aiming_light=SpotLight3D.new()
+	aiming_light.spot_range=17
+	aiming_light.spot_angle=30
+	aiming_light.light_energy=1.25 if active_stage==0 else 2.4
+	aiming_light.light_color=Color("#c9e1e4")
+	aiming_light.shadow_enabled=false
+	scene_world.add_child(aiming_light)
+	aim_laser=M.box(scene_world,Vector3.ZERO,Vector3(.035,.025,5),M.mat(Color(.48,.9,.81,.55),0,1))
+	var roster=[1,3,4] if active_stage==0 else [1,2,3,4]
+	for i in range(roster.size()):
+		var id=roster[i]
+		var n=M.soldier(profile.characters[id],id>=3)
+		n.position=actor.position+Vector3((i%2*2-1)*1.4,0,2.0+i*.36)
+		scene_world.add_child(n)
+		team.append({"node":n,"id":id,"cd":0.0,"injured":false})
+	if restore:
+		var cp=profile.get("checkpoint",{})
+		if cp is Dictionary and int(cp.get("stage",-1))==active_stage:
+			stage_progress=clampi(int(cp.get("progress",0)),0,3)
+			var z=clampf(float(cp.get("z",5)),world.end_z+9,5)
+			actor.position=Vector3(world.center(z),0,z)
+			for i in team.size(): team[i].node.position=actor.position+Vector3((i%2*2-1)*1.3,0,1.9+i*.3)
+			hp=100;shield=max_shield;reserve=maxi(int(cp.get("reserve",reserve)),weapon.mag*3)
+	init_hud()
+	mode="play"
+	track_camera(actor.position,1,true)
+	save_checkpoint()
+	var begin=["COMUNICADOR · Alerta de tempestade de deterioração. Retornem à instalação imediatamente.","GALEN · A colônia Arken está ameaçada. Desçam até o ninho e eliminem a origem dos ataques.","TOREN · Sensores detectaram a estrutura. Não há sinal de socorro. Mantenham a formação."][active_stage]
+	hint.text=begin
+func save_checkpoint() -> void:
+	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"z":actor.position.z,"reserve":reserve}
+	save_profile()
+func target_point() -> Vector3:
+	if stage_progress<world.landmarks.size():
+		return world.landmarks[stage_progress]
+	return Vector3(world.center(world.end_z),0,world.end_z)
+func objective_text() -> String:
+	var texts=[
+		["Escolte os pesquisadores pela floresta","Atravesse a mata e proteja o grupo","Rompa a última barreira de parasitas","Alcance o portão de Kareth"],
+		["Localize o acesso ao ninho","Elimine os juvenis e avance pelas galerias","Destrua as criaturas adultas","Enfrente a rainha na câmara final"],
+		["Inspecione o corredor de acesso","Atravesse os compartimentos infestados","Limpe a área de contenção","Investigue a câmara isolada"]
+	]
+	if active_stage==1 and queen_injured and charges.size()<2: return "Neris ferida! Instale as duas cargas explosivas (%d/2)"%charges.size()
+	if active_stage==1 and charges.size()==2 and blast_timer>0: return "Afaste-se! Cargas prestes a detonar"
+	return texts[active_stage][mini(stage_progress,3)]
+func update_hud() -> void:
+	if not is_instance_valid(objective):return
+	hp_bar.value=hp;armor_bar.value=shield
+	squad_bar.value=squad_hp
+	ammo_label.text="%02d  /  %03d" %[ammo,reserve] if reload_time<=0 else "RECARREGANDO"
+	objective.text=objective_text()
+	var remaining=int(actor.position.distance_to(target_point())) if is_instance_valid(actor) else 0
+	status.text="AMEAÇAS: %d  ·  EQUIPE: %d%%" %[enemies.size(),int(squad_hp)] if wave_active else "PONTO DE ROTA  ·  %d m  •  %d/4" %[remaining,mini(stage_progress+1,4)]
+	if active_stage==1:
+		for e in enemies:
+			if int(e.kind)==3:
+				boss_bar.get_parent().get_parent().show()
+				boss_bar.value=100*float(e.hp)/float(e.max_hp)
+	flash_rect.color.a=flash_time*.5
+func _unhandled_input(event: InputEvent) -> void:
+	if mode!="play" or not is_instance_valid(touch):return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if event.position.x<get_viewport().get_visible_rect().size.x*.5 and touch.move_id<0:
+				touch.move_id=event.index;touch.move_origin=event.position
+			elif event.position.x>=get_viewport().get_visible_rect().size.x*.5 and touch.aim_id<0:
+				touch.aim_id=event.index;touch.aim_origin=event.position
+				var d=event.position-camera.unproject_position(actor.position+Vector3(0,.7,0))
+				if d.length()>14:
+					aim=Vector3(d.x,0,d.y*1.22).normalized()
+				fire_weapon()
+		else:
+			if event.index==touch.move_id:
+				touch.move_id=-1;touch.move_vector=Vector2.ZERO
+			if event.index==touch.aim_id:
+				touch.aim_id=-1;touch.aim_vector=Vector2.ZERO
+		touch.queue_redraw()
+	elif event is InputEventScreenDrag:
+		if event.index==touch.move_id:
+			touch.move_vector=((event.position-touch.move_origin)/64).limit_length(1)
+		if event.index==touch.aim_id:
+			touch.aim_vector=((event.position-touch.aim_origin)/59).limit_length(1)
+			var d=touch.aim_vector
+			if d.length()>.15: aim=Vector3(d.x,0,d.y*1.22).normalized()
+		touch.queue_redraw()
+	elif event is InputEventMouseMotion:
+		mouse_pos=event.position
+	elif event is InputEventMouseButton and not OS.has_feature("mobile"):
+		if event.button_index==MOUSE_BUTTON_LEFT:
+			mouse_fire=event.pressed
+			mouse_pos=event.position
+		elif event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+			melee()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_R:reload_weapon()
+		if event.keycode==KEY_SPACE:melee()
+		if event.keycode==KEY_ESCAPE:pause_game()
+func _process(delta: float) -> void:
+	if mode in ["menu","wardrobe","codex","settings"]:
+		if is_instance_valid(preview): preview.rotation.y+=delta*.30
+		return
+	if mode=="interlude":
+		if is_instance_valid(preview):preview.rotation.y+=delta*.17
+		return
+	if mode!="play":return
+	delta=minf(delta,.05)
+	elapsed+=delta
+	fire_cd=maxf(0,fire_cd-delta);melee_cd=maxf(0,melee_cd-delta)
+	flash_time=maxf(0,flash_time-delta*2)
+	if reload_time>0:
+		reload_time-=delta
+		if reload_time<=0:
+			var amount=mini(weapon.mag-ammo,reserve)
+			ammo+=amount;reserve-=amount
+	# WASD / arrows on desktop, dynamic left joystick on phones.
+	var d=touch.move_vector
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):d.y-=1
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):d.y+=1
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):d.x-=1
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):d.x+=1
+	var movement=Vector3(d.x,0,d.y).limit_length(1)
+	var speed=[5.8,5.0,5.4,6.5][int(actor_cfg.suit)]
+	var pos=actor.position
+	actor.position=world.move_pos(pos,pos+movement*speed*delta)
+	if mouse_fire:
+		var ray_origin=camera.project_ray_origin(mouse_pos)
+		var ray_normal=camera.project_ray_normal(mouse_pos)
+		if absf(ray_normal.y)>.001:
+			var target=ray_origin+ray_normal*(-ray_origin.y/ray_normal.y)
+			var diff=target-actor.position
+			diff.y=0
+			if diff.length()>.2:aim=diff.normalized()
+	elif touch.aim_id<0 and movement.length()>.15:
+		aim=movement.normalized()
+	actor.rotation.y=atan2(-aim.x,-aim.z)
+	animate_walk(actor,elapsed,movement.length())
+	if touch.aim_id>=0 or mouse_fire or Input.is_physical_key_pressed(KEY_F):
+		fire_weapon()
+	aiming_light.position=actor.position+Vector3(0,1.65,0)
+	aiming_light.look_at(aiming_light.position+aim*6+Vector3(0,-1.05,0),Vector3.UP)
+	aim_laser.position=actor.position+aim*2.6+Vector3(0,.08,0)
+	aim_laser.rotation.y=atan2(aim.x,aim.z)
+	aim_laser.visible=touch.aim_id>=0 or mouse_fire
+	track_camera(actor.position,delta)
+	world.tick(actor.position,target_point(),delta)
+	update_team(delta)
+	update_enemies(delta)
+	update_effects(delta)
+	update_mission(delta)
+	if mode=="play":
+		update_hud()
+		if hp<=0 or squad_hp<=0: mission_failed()
+func animate_walk(n: Node3D,t: float,m: float) -> void:
+	var body=n.get_node_or_null("Body")
+	if not is_instance_valid(body):return
+	var left=body.get_node_or_null("LegL")
+	var right=body.get_node_or_null("LegR")
+	if left and right:
+		left.rotation.x=sin(t*12)*.64*m
+		right.rotation.x=-sin(t*12)*.64*m
+		body.position.y=absf(sin(t*12))*.05*m
+func reload_weapon() -> void:
+	if mode=="play" and reload_time<=0 and ammo<weapon.mag and reserve>0:
+		reload_time=weapon.reload
+		play_sound("reload")
+func fire_weapon() -> void:
+	if mode!="play" or fire_cd>0 or reload_time>0:return
+	if ammo<=0:
+		reload_weapon()
+		if reserve==0: hint.text="Sem munição. Use a lâmina térmica ou recolha suprimentos."
+		return
+	ammo-=1;fire_cd=weapon.delay
+	play_sound("shot")
+	for i in range(int(weapon.pellets)):
+		var dir=aim.rotated(Vector3.UP,rng.randf_range(-weapon.spread,weapon.spread))
+		shoot(actor.position+Vector3(0,1.12,0)+aim*.72,dir,float(weapon.range),float(weapon.damage),false)
+	muzzle_flash(actor.position+aim*1.15+Vector3(0,1.2,0))
+func shoot(origin: Vector3, dir: Vector3, reach: float, damage: float, ally: bool) -> void:
+	var chosen: Dictionary={}
+	var nearest=reach
+	for e in enemies:
+		if not is_instance_valid(e.node) or e.hp<=0:continue
+		var offset=e.node.position-origin
+		offset.y=0
+		var along=offset.dot(dir)
+		if along<0 or along>nearest:continue
+		var radius=2.2 if e.kind==3 else (.63 if e.kind==0 else .78)
+		if (offset-dir*along).length()<radius:
+			chosen=e;nearest=along
+	var end=origin+dir*maxf(nearest,.04)
+	var beam=M.limb(scene_world,origin,end,.028 if ally else .045,M.mat(Color("#f4c477") if not ally else Color("#83d6ce"),0,2.0))
+	effects.append({"node":beam,"time":.085})
+	if not chosen.is_empty():
+		damage_enemy(chosen,damage)
+		sparks(end)
+func damage_enemy(e: Dictionary, damage: float) -> void:
+	if e.kind==3 and not queen_injured:damage*=.54
+	if e.kind==3 and queen_injured and charges.size()<2:damage*=.12
+	if e.kind==3 and charges.size()==2 and blast_timer>0:damage*=.35
+	e.hp-=damage
+	if e.kind==3 and e.hp<=e.max_hp*.55 and not queen_injured:
+		queen_injured=true
+		for t in team:
+			if t.id==3:t.injured=true
+		hint.text="Neris: minhas pernas!  ·  Brek: Precisamos das cargas. Eu distraio a rainha!"
+		create_charges()
+	if e.hp<=0:
+		hits+=1
+		sparks(e.node.position+Vector3(0,.55,0),Color("#b97256"))
+		e.node.hide();e.node.queue_free()
+		e["dead"]=true
+func melee() -> void:
+	if mode!="play" or melee_cd>0:return
+	melee_cd=.88
+	play_sound("blade")
+	for e in enemies:
+		if e.hp>0 and actor.position.distance_to(e.node.position)<(3.6 if e.kind==3 else 2.35):
+			damage_enemy(e,46)
+	var mesh=TorusMesh.new()
+	mesh.inner_radius=1.4;mesh.outer_radius=1.62
+	var fx=M.shape(scene_world,mesh,actor.position+Vector3(0,.9,0),M.mat(Color("#f5aa55"),0,1.4))
+	effects.append({"node":fx,"time":.18})
+func muzzle_flash(at: Vector3) -> void:
+	var fx=M.ellipsoid(scene_world,at,Vector3(.18,.19,.21),M.mat(Color("#ffdb9a"),0,2.0),6)
+	effects.append({"node":fx,"time":.055})
+	var l=OmniLight3D.new();l.position=at;l.light_color=Color("#ffe0ac");l.light_energy=2.3;l.omni_range=4
+	scene_world.add_child(l);effects.append({"node":l,"time":.06})
+func sparks(at: Vector3,col: Color=Color("#ffbb76")) -> void:
+	for i in range(3):
+		var fx=M.ellipsoid(scene_world,at+Vector3(rng.randf_range(-.25,.25),rng.randf_range(-.15,.2),rng.randf_range(-.25,.25)),Vector3(.075,.12,.075),M.mat(col,0,.5),5)
+		effects.append({"node":fx,"time":rng.randf_range(.10,.25)})
+func update_effects(delta: float) -> void:
+	for i in range(effects.size()-1,-1,-1):
+		effects[i].time-=delta
+		if effects[i].time<=0:
+			if is_instance_valid(effects[i].node):effects[i].node.queue_free()
+			effects.remove_at(i)
+func update_team(delta: float) -> void:
+	for i in team.size():
+		var t=team[i]
+		var n:Node3D=t.node
+		if t.injured:
+			n.rotation.z=PI/2
+			continue
+		var dst=actor.position+Vector3((i%2*2-1)*(1.6+.4*int(i/2)),0,2.4+i*.45)
+		var diff=dst-n.position
+		diff.y=0
+		if diff.length()>.65:
+			var v=diff.normalized()
+			n.position=world.move_pos(n.position,n.position+v*minf(6.4*delta,diff.length()))
+			n.rotation.y=atan2(-v.x,-v.z)
+			animate_walk(n,elapsed+i*.6,1)
+		else:animate_walk(n,elapsed,0)
+		t.cd=maxf(0,float(t.cd)-delta)
+		if t.id<=2 and t.cd<=0 and wave_active:
+			var enemy:Dictionary={}
+			var dis=12.0
+			for e in enemies:
+				if e.hp>0 and n.position.distance_to(e.node.position)<dis:
+					dis=n.position.distance_to(e.node.position);enemy=e
+			if not enemy.is_empty():
+				var dir=(enemy.node.position-n.position).normalized()
+				n.rotation.y=atan2(-dir.x,-dir.z)
+				shoot(n.position+Vector3(0,1.12,0),dir,12,8 if enemy.kind!=3 else 5,true)
+				t.cd=.39+rng.randf_range(0,.2)
+func spawn_enemy(kind: int,position_at: Vector3) -> void:
+	var n=M.alien(kind)
+	n.position=world.move_pos(position_at,position_at)
+	scene_world.add_child(n)
+	var h=[38.,54.,105.,650.,78.][kind]
+	enemies.append({"node":n,"kind":kind,"hp":h,"max_hp":h,"cd":rng.randf_range(.5,1.2),"phase":rng.randf_range(0,TAU),"dead":false})
+func spawn_wave() -> void:
+	wave_active=true
+	var point=target_point()
+	if active_stage==1 and stage_progress==3:
+		spawn_enemy(3,Vector3(world.center(world.end_z),0,world.end_z))
+		for i in range(5): spawn_enemy(1,point+Vector3((i%2*2-1)*(3.3+i*.3),0,-3-i*.86))
+		hint.text="RAINHA · Mantenha distância das mandíbulas e das investidas."
+		return
+	var count=[5,7,9,0][stage_progress] if active_stage==0 else [6,9,11,8][stage_progress]
+	if active_stage==0 and stage_progress==3: count=6
+	for i in range(count):
+		var a=i*TAU/maxi(count,1)
+		var r=4.5+float(i%3)*1.6
+		var p=point+Vector3(cos(a)*r,0,sin(a)*r-4)
+		var kind=0 if active_stage==0 else (1 if active_stage==1 and (i%3!=0 or stage_progress==0) else (2 if active_stage==1 else 4))
+		spawn_enemy(kind,p)
+	hint.text=["BREK · Parasitas à frente! Proteja os pesquisadores.","SENSOR · Movimento biológico no perímetro. Elimine as ameaças.","BREK · Organismos nos corredores. Mantenham o setor sob controle."][active_stage]
+func update_enemies(delta: float) -> void:
+	for i in range(enemies.size()-1,-1,-1):
+		var e=enemies[i]
+		if e.dead or e.hp<=0:
+			enemies.remove_at(i);continue
+		var n:Node3D=e.node
+		var kind=int(e.kind)
+		var focus=actor.position
+		var civilian=false
+		if kind!=3 and int(e.phase*10)%3==0 and not team.is_empty():
+			var ally=team[int(e.phase*100)%team.size()]
+			if not ally.injured and ally.id>=3:
+				focus=ally.node.position;civilian=true
+		var diff=focus-n.position
+		diff.y=0
+		var dist=diff.length()
+		var dir=diff.normalized()
+		var speed=[4.25,3.4,2.6,2.0,4.1][kind]
+		var reach=2.8 if kind==3 else 1.15
+		if kind==3 and sin(elapsed*1.5)>.72:speed=5.7
+		if dist>reach:
+			n.position=world.move_pos(n.position,n.position+dir*speed*delta,.55 if kind!=3 else 1.45)
+		n.rotation.y=atan2(-dir.x,-dir.z)
+		var body=n.get_node_or_null("Body")
+		if kind==0:
+			body.position.y=.38+sin(elapsed*7+e.phase)*.21
+			for name in ["WingL","WingR"]:
+				var wing=body.get_node_or_null(name)
+				if wing:wing.rotation.z=sin(elapsed*25)*(1 if name=="WingL" else -1)*.62
+		else:body.position.y=sin(elapsed*10+e.phase)*.06
+		e.cd=maxf(0,float(e.cd)-delta)
+		if dist<reach+.35 and e.cd<=0:
+			var damage=[8,10,17,33,13][kind]
+			if civilian: squad_hp=maxf(0,squad_hp-damage*.60)
+			else: hurt(damage)
+			e.cd=1.15 if kind!=3 else 1.8
+func hurt(amount: float) -> void:
+	var absorbed=minf(shield,amount*.77)
+	shield-=absorbed
+	hp=maxf(0,hp-(amount-absorbed))
+	flash_time=.38
+	play_sound("hit")
+func create_charges() -> void:
+	var p=Vector3(world.center(world.end_z+8),0,world.end_z+8)
+	for pos in [p+Vector3(-4,0,0),p+Vector3(4,0,-2)]:
+		var n=Node3D.new()
+		scene_world.add_child(n);n.position=pos
+		M.box(n,Vector3(0,.2,0),Vector3(.7,.4,.7),M.mat(Color("#b17d47"),.35))
+		M.box(n,Vector3(0,.45,0),Vector3(.13,.12,.13),M.mat(Color("#efbf63"),0,2))
+		charge_nodes.append(n)
+func update_mission(delta: float) -> void:
+	for s in world.resupplies:
+		if not s.taken and actor.position.distance_to(s.position)<1.2:
+			s.taken=true;s.node.queue_free()
+			reserve+=int(weapon.mag*2.4);hp=minf(100,hp+18);shield=minf(max_shield,shield+25);squad_hp=minf(100,squad_hp+10)
+			hint.text="Suprimentos recuperados: munição, reparo e suporte médico."
+	if queen_injured:
+		for i in charge_nodes.size():
+			if i not in charges and is_instance_valid(charge_nodes[i]) and actor.position.distance_to(charge_nodes[i].position)<1.8:
+				charges.append(i);charge_nodes[i].hide()
+				hint.text="Carga armada (%d/2)"%charges.size()
+				if charges.size()==2:blast_timer=2.5
+		if blast_timer>0:
+			blast_timer-=delta
+			if blast_timer<=0:
+				hint.text="Cargas detonadas. Finalize a rainha!"
+				for e in enemies:
+					if e.kind==3:
+						damage_enemy(e,230)
+						sparks(e.node.position+Vector3(0,2,0),Color("#ffb36c"))
+						muzzle_flash(e.node.position+Vector3(0,2,0))
+				play_sound("blast")
+	if stage_progress<4 and not wave_active and actor.position.distance_to(target_point())<5.4:
+		spawn_wave()
+	if wave_active and enemies.is_empty():
+		wave_active=false
+		stage_progress+=1
+		shield=minf(max_shield,shield+15)
+		if stage_progress>=4:
+			if actor.position.distance_to(Vector3(world.center(world.end_z),0,world.end_z))<8.0:
+				finish_stage()
+			else:
+				stage_progress=4
+				hint.text="Setor seguro. Avance até o ponto de extração."
+			return
+		save_checkpoint()
+		hint.text="Setor seguro. Reagrupe-se e siga o sinal."
+	if stage_progress>=4 and not wave_active and actor.position.distance_to(Vector3(world.center(world.end_z),0,world.end_z))<5:
+		finish_stage()
+func finish_stage() -> void:
+	if active_stage>=2:
+		profile.finished=true;profile.checkpoint={};save_profile();show_end()
+	else:
+		unlocked=maxi(unlocked,active_stage+1)
+		profile.checkpoint={"stage":active_stage+1,"progress":0,"z":5,"reserve":M.STATS[int(profile.characters[0].weapon)].reserve}
+		save_profile()
+		show_interlude(active_stage+1)
+func pause_game() -> void:
+	if mode!="play":return
+	mode="pause"
+	touch.reset();mouse_fire=false
+	pause_panel=panel(ui,.06,.25,.94,.74,Vector4.ZERO,.97)
+	pause_panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	var v=layout(pause_panel,0,0,1,1,Vector4(20,20,-20,-20))
+	text_label(v,"MISSÃO PAUSADA",30,Color("#d9eee8"))
+	button(v,"CONTINUAR",func():mode="play";pause_panel.queue_free(),true)
+	button(v,"REINICIAR CHECKPOINT",func():start_stage(active_stage,true))
+	button(v,"MENU PRINCIPAL",show_menu)
+	text_label(v,"Celular: arraste à esquerda para andar; toque e arraste à direita para mirar e disparar. PC: WASD, mouse, R e Espaço.",17)
+func mission_failed() -> void:
+	mode="failed"
+	mouse_fire=false
+	touch.reset()
+	var p=panel(ui,.045,.30,.955,.75,Vector4.ZERO,.98)
+	p.mouse_filter=Control.MOUSE_FILTER_STOP
+	var v=layout(p,0,0,1,1,Vector4(18,20,-18,-20))
+	text_label(v,"MISSÃO INTERROMPIDA",29,Color("#e4a589"))
+	text_label(v,"A equipe não conseguiu prosseguir. O último ponto de controle foi preservado.",19)
+	button(v,"TENTAR NOVAMENTE",func():start_stage(active_stage,true),true)
+	button(v,"MENU PRINCIPAL",show_menu)
+func cinematic_ship(experimental: bool) -> void:
+	if is_instance_valid(preview):preview.queue_free()
+	preview=Node3D.new()
+	scene_world.add_child(preview)
+	preview.position=Vector3(0,1.15,0)
+	preview.rotation.y=PI*.66
+	var steel=M.mat(Color("#748593"),.65)
+	var dark=M.mat(Color("#273c4a"),.55)
+	var glow=M.mat(Color("#7ec7cf"),.4,1.35)
+	var length=5.7 if experimental else 7.5
+	M.ellipsoid(preview,Vector3(0,0,0),Vector3(1.18,.63,length*.5),steel,12)
+	M.box(preview,Vector3(0,.16,0),Vector3(1.92,.6,length*.72),dark)
+	for side in [-1,1]:
+		M.box(preview,Vector3(side*1.2,0,.65),Vector3(.76,.73,length*.60),steel)
+		M.ellipsoid(preview,Vector3(side*1.2,0,length*.27),Vector3(.44,.39,.48),glow,9)
+		for i in range(6):
+			M.box(preview,Vector3(side*1.61,.18,-length*.2+i*.35),Vector3(.035,.12,.19),glow)
+	M.box(preview,Vector3(0,.56,-length*.26),Vector3(1.13,.20,.84),glow)
+	if not experimental: M.box(preview,Vector3(0,-.56,.23),Vector3(.85,.38,1.85),steel)
+func show_interlude(which: int) -> void:
+	next_stage=which;cut_index=0
+	cut_pages = [
+		["CONVOCAÇÃO  ·  CATEGORIA B","Após o relatório de Kareth, Darian e Brek recebem a convocação. Galen reúne a equipe fixa no terminal orbital de Eryndor."],
+		["VARKESS  ·  ROTA DE SAERYN","A Varkess parte rumo a Veldran. Entregas em Nymara, Orvak, Sethyr e Ithar sustentam a expedição. As herdeiras Lysara e Veyra entram clandestinamente."],
+		["VELDRAN  ·  PLANETA 12","As duas são descobertas ao chegar à base Arken. Darian, Brek, Galen, Neris e Sorin organizam a expedição terrestre. A colônia ameaça a única instalação local."]
+	] if which==1 else [
+		["VELDRAN  ·  DEPOIS DO NINHO","A rainha é derrotada. Neris recebe atendimento por seus ferimentos graves. Após a recuperação, os membros aptos retornam para destruir o ninho."],
+		["RHAEN  ·  CATEGORIA A","A equipe aceita uma missão experimental de reconhecimento interestelar. Lysara e Veyra finalmente embarcam de forma oficial."],
+		["A DOBRA  ·  DESVIO","A nave emerge numa região escura e estranha. Não há a estrela esperada. Os sensores detectam uma embarcação enorme, aparentemente abandonada. Nenhuma transmissão é recebida."]
+	]
+	show_cut_page()
+func show_cut_page() -> void:
+	mode="interlude"
+	reset_ui()
+	showcase(0 if next_stage==1 else 2)
+	cinematic_ship(next_stage==2)
+	gradient_overlay()
+	var a=layout(ui,.055,.055,.945,.23)
+	text_label(a,"INTERLÚDIO  //  %02d / %02d" %[cut_index+1,cut_pages.size()],15,Color("#75c6c0"))
+	text_label(a,cut_pages[cut_index][0],30,Color("#e0f2ed"))
+	var p=panel(ui,.04,.64,.96,.96,Vector4.ZERO,.93)
+	var v=layout(p,0,0,1,1,Vector4(18,18,-18,-18))
+	text_label(v,cut_pages[cut_index][1],21,Color("#d2e4df"))
+	var filler=Control.new();filler.size_flags_vertical=Control.SIZE_EXPAND_FILL;v.add_child(filler)
+	button(v,"PROSSEGUIR" if cut_index==cut_pages.size()-1 else "CONTINUAR  ›",func():
+		cut_index+=1
+		if cut_index>=cut_pages.size():start_stage(next_stage)
+		else:show_cut_page()
+	,true)
+func show_end() -> void:
+	mode="end"
+	reset_ui()
+	gradient_overlay()
+	var p=panel(ui,.045,.16,.955,.88,Vector4.ZERO,.96)
+	var v=layout(p,0,0,1,1,Vector4(20,25,-20,-20))
+	text_label(v,"FIM DO PRIMEIRO ARCO",33,Color("#e0eee8"))
+	text_label(v,"REGISTRO  ·  UNIDADE DESCONHECIDA",14,Color("#86cac4"))
+	text_label(v,"Além dos organismos que tomaram a nave, a tripulação encontra uma unidade de androide extremamente deteriorada. O silêncio persiste. Sua origem ainda é desconhecida. A história continuará.",23)
+	text_label(v,"Campanha concluída. Novos registros desbloqueados no glossário.",17,Color("#beaa7a"))
+	button(v,"ARQUIVO DO UNIVERSO",show_codex,true)
+	button(v,"MENU PRINCIPAL",show_menu)
+func create_sounds() -> void:
+	var specs={"shot":[.12,105.,.65],"reload":[.19,560.,.18],"blade":[.24,300.,.20],"hit":[.13,70.,.55],"blast":[.52,48.,.75]}
+	for key in specs:
+		var s=specs[key]
+		var stream=AudioStreamWAV.new()
+		stream.format=AudioStreamWAV.FORMAT_16_BITS
+		stream.mix_rate=22050
+		var samples=PackedByteArray()
+		var count=int(float(s[0])*22050)
+		samples.resize(count*2)
+		for i in count:
+			var t=float(i)/22050
+			var env=pow(1-float(i)/count,3)
+			var freq=float(s[1])
+			var value=(sin(TAU*(freq*t-freq*.7*t*t))*.32+rng.randf_range(-1,1)*float(s[2]))*env
+			samples.encode_s16(i*2,int(clampf(value,-1,1)*24500))
+		stream.data=samples
+		sound_cache[key]=stream
+func play_sound(which: String) -> void:
+	if profile.get("sound",true) and sound_cache.has(which):
+		audio.stream=sound_cache[which];audio.play()
+func run_smoke() -> void:
+	# Automated headless integration, isolated by XDG_DATA_HOME in CI.
+	var ok=true
+	show_wardrobe()
+	profile.characters[0].weapon=1
+	refresh_preview()
+	if not is_instance_valid(preview):ok=false
+	save_profile()
+	load_profile()
+	if int(profile.characters[0].weapon)!=1:ok=false
+	profile.characters[0].weapon=0
+	for i in range(3):
+		start_stage(i)
+		await get_tree().process_frame
+		if not is_instance_valid(actor) or world.landmarks.size()!=4:ok=false
+		for j in range(4):
+			actor.position=target_point()
+			update_mission(.01)
+			if not wave_active or enemies.is_empty():ok=false;break
+			if j==0:
+				aim=(enemies[0].node.position-actor.position).normalized()
+				var old_ammo=ammo
+				fire_weapon()
+				if ammo!=old_ammo-1:ok=false
+				reload_weapon()
+				if reload_time<=0:ok=false
+				reload_time=0
+			for e in enemies:
+				if e.kind!=3 and not e.dead: damage_enemy(e,10000)
+				elif e.kind==3:
+					damage_enemy(e,560)
+					if not queen_injured:ok=false
+					for n in charge_nodes:
+						actor.position=n.position
+						update_mission(.01)
+					if charges.size()!=2:ok=false
+					update_mission(3.0)
+					if not e.dead:damage_enemy(e,10000)
+			update_enemies(.01)
+			if j==3:
+				actor.position=Vector3(world.center(world.end_z),0,world.end_z)
+			update_mission(.01)
+			if j<3 and stage_progress!=j+1:ok=false
+		if i<2 and mode!="interlude":ok=false
+		if i==2 and mode!="end":ok=false
+		print("ERYNDOR_STAGE_",i+1,": ",mode)
+		show_menu()
+		await get_tree().process_frame
+	if not profile.get("finished",false):ok=false
+	show_codex()
+	show_settings()
+	# Escape / pause and restore checkpoint.
+	start_stage(0)
+	pause_game()
+	if mode!="pause":ok=false
+	start_stage(0,true)
+	if mode!="play":ok=false
+	show_menu()
+	await get_tree().process_frame
+	print("ERYNDOR_SMOKE: "+("PASS" if ok else "FAIL"))
+	get_tree().quit(0 if ok else 1)
