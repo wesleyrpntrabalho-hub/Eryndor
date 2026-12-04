@@ -98,7 +98,7 @@ func run() -> void:
 	g._input(drag)
 	drag=InputEventScreenDrag.new();drag.index=1;drag.position=g.touch.aim_origin+Vector2(0,-50)
 	g._input(drag)
-	expect(g.touch.move_id==0 and g.touch.aim_id==1 and g.touch.move_vector.x>.5 and g.aim.dot(Vector3.RIGHT)>.999,"left stick dictates aim; right drag ignored")
+	expect(g.touch.move_id==0 and g.touch.aim_id==1 and g.touch.move_vector.x>.5 and g.aim.dot(Vector3.FORWARD)>.999,"independent left movement and right stick aim")
 	press=InputEventScreenTouch.new();press.index=1;press.position=size*Vector2(.8,.92);press.pressed=false;g._input(press)
 	expect(g.touch.aim_id==-1 and g.touch.move_id==0,"fire release over HUD keeps movement")
 	press=InputEventScreenTouch.new();press.index=0;press.pressed=false;g._input(press)
@@ -178,6 +178,7 @@ func run() -> void:
 			if not best.is_empty():
 				var heading=C.flat(best.node.position-g.actor.position).normalized()
 				g.touch.move_vector=Vector2(heading.x,heading.z)*.55
+				g.touch.aim_vector=Vector2(heading.x,heading.z).normalized()
 			g._process(.05)
 			if frame%10==0:await process_frame
 		expect(g.campaign_kills>0 or g.ammo<initial,"live combat stage "+str(stage))

@@ -6,7 +6,7 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "0.8.0"
+const VERSION = "0.8.1"
 const Pose = preload("res://src/pose.gd")
 const Combat = preload("res://src/combat_math.gd")
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
@@ -76,7 +76,9 @@ var near_cover=false
 var grenade_button: Button
 var field_button: Button
 var boost_button: Button
-var tactics_label: Label
+var hud_buttons: Array[Button]=[]
+var hud_touches: Dictionary={}
+var action_buttons: Array[Button]=[]
 var field_ring: MeshInstance3D
 var boost_ring: MeshInstance3D
 const ENEMY_NAMES=["Parasita","Skarv juvenil","Skarv adulto","Rainha","Organismo"]
@@ -210,6 +212,7 @@ func save_profile() -> void:
 		f.close()
 		DirAccess.rename_absolute("user://profile.json.tmp","user://profile.json")
 func reset_ui() -> void:
+	hud_touches.clear();hud_buttons.clear();action_buttons.clear()
 	if is_instance_valid(ui):
 		canvas.remove_child(ui)
 		ui.queue_free()
@@ -611,8 +614,8 @@ func show_settings() -> void:
 	text_label(v,"CONFIGURAÇÕES",30,Color("#def4ed"))
 	text_label(v,"Controles, áudio e atualização do jogo",18,Color("#a4b8bc"))
 	button(v,"SOM: "+("LIGADO" if profile.sound else "DESLIGADO"),func(): profile.sound=not profile.sound; save_profile(); show_settings())
-	text_label(v,"CELULAR · DIRECIONAL + DISPARO",17,Color("#83c3ba"))
-	text_label(v,"Arraste à esquerda para andar e apontar. Toque ou segure à direita para atirar na última direção. Sem correção automática da mira.",15,Color("#a4b8bc"))
+	text_label(v,"CELULAR · DOIS ANALÓGICOS",17,Color("#83c3ba"))
+	text_label(v,"Esquerda: andar. Direita: segure para disparar e arraste para girar a mira, sem soltar. Cada analógico funciona independentemente.",15,Color("#a4b8bc"))
 	text_label(v,"ATUALIZAÇÕES AUTOMÁTICAS  ·  ATIVADAS",17,Color("#83c3ba"))
 	text_label(v,"O jogo procura novas versões ao abrir, baixa apenas o conteúdo necessário e mantém sua campanha e seus equipamentos.",17)
 	var running=Updater.installed_build()
@@ -685,8 +688,18 @@ func init_hud() -> void:
 	text_label(lead,"DARIAN   •   INTEGRIDADE",12,Color("#8eafb4"))
 	hp_bar=bar(lead,Color("#69b99c"),100,10)
 	armor_bar=bar(lead,Color("#6e9dce"),max_shield,7)
-	button(row,"MAPA",show_map,false,44).add_theme_font_size_override("font_size",14)
-	button(row,"Ⅱ",pause_game,false,44)
+	var ammo_box=VBoxContainer.new()
+	ammo_box.custom_minimum_size.x=116
+	ammo_box.add_theme_constant_override("separation",2)
+	ammo_box.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	row.add_child(ammo_box)
+	text_label(ammo_box,"MUNIÇÃO",11,Color("#a2bbbf"),HORIZONTAL_ALIGNMENT_CENTER)
+	ammo_label=text_label(ammo_box,"",22,Color("#d7eee8"),HORIZONTAL_ALIGNMENT_CENTER)
+	ammo_label.autowrap_mode=TextServer.AUTOWRAP_OFF
+	var map_button=button(row,"MAPA",show_map,false,44)
+	map_button.add_theme_font_size_override("font_size",14)
+	hud_buttons.append(map_button)
+	hud_buttons.append(button(row,"Ⅱ",pause_game,false,44))
 	objective=text_label(v,"",17,Color("#c7dfd7"))
 	status=text_label(v,"",13,Color("#dbb876"))
 	squad_bar=bar(v,Color("#b59c62"),100,6)
@@ -700,33 +713,35 @@ func init_hud() -> void:
 	assist_button=button(order_row,"SOCORRER",assist_teammate,false,33)
 	assist_button.add_theme_font_size_override("font_size",14)
 	assist_button.disabled=true
-	var bottom=panel(ui,.025,.875,.975,.985,Vector4.ZERO,.88)
+	hud_buttons.append(order_button);hud_buttons.append(assist_button)
+	# Only a slim five-button rail at the bottom; no interactive strip in the
+	# thumb area. Ammo is a read-only indicator in the header.
+	var bottom=panel(ui,.025,.929,.975,.985,Vector4.ZERO,.88)
 	var br=HBoxContainer.new()
 	br.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	br.offset_left=11;br.offset_right=-11;br.offset_top=10;br.offset_bottom=-10
+	br.offset_left=5;br.offset_right=-5;br.offset_top=4;br.offset_bottom=-4
+	br.add_theme_constant_override("separation",4)
+	br.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	bottom.add_child(br)
-	var ammo_box=VBoxContainer.new()
-	ammo_box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	br.add_child(ammo_box)
-	text_label(ammo_box,M.WEAPONS[int(actor_cfg.weapon)].to_upper(),14,Color("#a2bbbf"))
-	ammo_label=text_label(ammo_box,"",30,Color("#d7eee8"))
-	button(br,"RECARREGAR",reload_weapon,false,51).add_theme_font_size_override("font_size",13)
-	button(br,"LÂMINA",melee,false,51).add_theme_font_size_override("font_size",15)
-	var tactical=panel(ui,.025,.701,.975,.781,Vector4.ZERO,.88)
-	var tv=layout(tactical,0,0,1,1,Vector4(8,3,-8,-3))
-	tv.add_theme_constant_override("separation",2)
-	tactics_label=text_label(tv,"KIT TÁTICO",12,Color("#9acbbf"),HORIZONTAL_ALIGNMENT_CENTER)
-	var tr=HBoxContainer.new();tv.add_child(tr)
-	for entry in [["GRANADA",throw_grenade],["CAMPO",activate_field],["IMPULSO",activate_boost]]:
-		var b=button(tr,entry[0],entry[1],false,43)
-		b.add_theme_font_size_override("font_size",14);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var entries=[["RECARGA",reload_weapon],["LÂMINA",melee],["GRANADA",throw_grenade],["CAMPO",activate_field],["IMPULSO",activate_boost]]
+	for entry in entries:
+		var b=button(br,entry[0],entry[1],false,42)
+		b.add_theme_font_size_override("font_size",13)
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		# Tight style margins let five legible buttons fit even on narrow phones.
+		for state in ["normal","hover","pressed","disabled"]:
+			var sb=b.get_theme_stylebox(state).duplicate()
+			sb.content_margin_left=5;sb.content_margin_right=5
+			sb.content_margin_top=3;sb.content_margin_bottom=3
+			b.add_theme_stylebox_override(state,sb)
+		hud_buttons.append(b);action_buttons.append(b)
 		if entry[0]=="GRANADA":grenade_button=b
 		elif entry[0]=="CAMPO":field_button=b
-		else:boost_button=b
-	var h=panel(ui,.09,.785,.91,.865,Vector4.ZERO,.63)
-	hint=text_label(h,"",16,Color("#d8dfd3"),HORIZONTAL_ALIGNMENT_CENTER)
+		elif entry[0]=="IMPULSO":boost_button=b
+	var h=panel(ui,.075,.851,.925,.924,Vector4.ZERO,.62)
+	hint=text_label(h,"",14,Color("#d8dfd3"),HORIZONTAL_ALIGNMENT_CENTER)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hint.offset_left=11;hint.offset_right=-11;hint.offset_top=7;hint.offset_bottom=-6
+	hint.offset_left=9;hint.offset_right=-9;hint.offset_top=4;hint.offset_bottom=-4
 	var boss_panel=panel(ui,.08,.274,.92,.332,Vector4.ZERO,.9)
 	var bv=layout(boss_panel,0,0,1,1,Vector4(12,4,-12,-4))
 	text_label(bv,"RAINHA DO NINHO",14,Color("#e3b295"),HORIZONTAL_ALIGNMENT_CENTER)
@@ -874,7 +889,7 @@ func update_exploration() -> void:
 func show_map() -> void:
 	if mode!="play":return
 	mode="map"
-	touch.reset();mouse_fire=false
+	clear_play_touches()
 	map_panel=panel(ui,.035,.055,.965,.945,Vector4.ZERO,.98)
 	map_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	var header=layout(map_panel,.045,.030,.955,.18)
@@ -911,15 +926,14 @@ func update_hud() -> void:
 		assist_button.disabled=nearby_downed().is_empty()
 		order_button.text="ORDEM: "+ORDERS[squad_order]
 	if is_instance_valid(grenade_button):
-		grenade_button.text="GRANADA  %d"%grenade_stock
+		grenade_button.text="GRANADA\n%d"%grenade_stock
 		grenade_button.disabled=grenade_stock<=0 or grenade_cd>0 or reload_time>0
-		field_button.text="CAMPO  %.0fs"%ceilf(field_time) if field_time>0 else ("CAMPO  %ds"%ceili(field_cd) if field_cd>0 else "CAMPO")
+		field_button.text="CAMPO\n%.0fs"%ceilf(field_time) if field_time>0 else ("CAMPO\n%ds"%ceili(field_cd) if field_cd>0 else "CAMPO")
 		field_button.disabled=field_cd>0
-		boost_button.text="IMPULSO  %.0fs"%ceilf(boost_time) if boost_time>0 else ("IMPULSO  %ds"%ceili(boost_cd) if boost_cd>0 else "IMPULSO")
+		boost_button.text="IMPULSO\n%.0fs"%ceilf(boost_time) if boost_time>0 else ("IMPULSO\n%ds"%ceili(boost_cd) if boost_cd>0 else "IMPULSO")
 		boost_button.disabled=boost_cd>0
-		tactics_label.text="ABRIGO PRÓXIMO · flanqueie para disparar" if near_cover else "KIT TÁTICO · granada / proteção / mobilidade"
-		tactics_label.modulate=Color("#cfe4c2") if near_cover else Color("#9acbbf")
-	ammo_label.text="%02d  /  %03d" %[ammo,reserve] if reload_time<=0 else "RECARREGANDO"
+	ammo_label.text="%02d / %03d" %[ammo,reserve] if reload_time<=0 else "REC. %.1fs"%reload_time
+	ammo_label.modulate=Color("#e9c488") if reload_time>0 else Color("#d7eee8")
 	var total=world.objective_rooms.size()
 	objective.text="%d/%d  ·  "%[mini(stage_progress+1,total),total]+objective_text()
 	var remaining=int(actor.position.distance_to(target_point())) if is_instance_valid(actor) else 0
@@ -927,6 +941,7 @@ func update_hud() -> void:
 	if wave_active or side_active:
 		status.text="ONDA %d/%d · %d AMEAÇAS · EQUIPE %d%% · %s"%[wave_round,wave_limit,enemies.size(),int(squad_hp),clock]
 	else:status.text="%s · %d/%d setores · %s"%[world.room_name(world.room_at(actor.position)),visited_rooms.size(),world.rooms.size(),clock]
+	if near_cover:status.text+=" · ABRIGO"
 	if active_stage==1:
 		boss_bar.get_parent().get_parent().hide()
 		for e in enemies:
@@ -934,49 +949,84 @@ func update_hud() -> void:
 				boss_bar.get_parent().get_parent().show()
 				boss_bar.value=100*float(e.hp)/float(e.max_hp)
 	flash_rect.color.a=flash_time*.5
-# Owned fingers retain control even if a drag/release crosses a HUD button.
+# Touch ownership is explicit. Only real buttons claim new presses;
+# decorative HUD panels, radio captions and read-only indicators never do.
+func hud_button_at(point: Vector2) -> Button:
+	for b in hud_buttons:
+		if is_instance_valid(b) and b.is_visible_in_tree() and b.get_global_rect().has_point(point):
+			return b
+	return null
+
+func begin_touch(event: InputEventScreenTouch) -> bool:
+	if event.index==touch.move_id or event.index==touch.aim_id or hud_touches.has(event.index):return true
+	var b=hud_button_at(event.position)
+	if is_instance_valid(b):
+		hud_touches[event.index]=b if not b.disabled else null
+		return true
+	directional_input=true;mouse_seen=false;mouse_fire=false
+	if event.position.x<get_viewport().get_visible_rect().size.x*.5 and touch.move_id<0:
+		touch.move_id=event.index;touch.move_origin=event.position;touch.move_vector=Vector2.ZERO
+	elif event.position.x>=get_viewport().get_visible_rect().size.x*.5 and touch.aim_id<0:
+		touch.aim_id=event.index;touch.aim_origin=event.position;touch.aim_vector=Vector2.ZERO
+		# A press anchors a floating stick, not a target. Fire in the current
+		# facing until the thumb deflects, then continuously in that direction.
+		aim_distance=float(weapon.range)*.82
+		fire_weapon()
+	else:return false
+	touch.queue_redraw()
+	return true
+
+func clear_play_touches() -> void:
+	if is_instance_valid(touch):touch.reset()
+	hud_touches.clear()
+	mouse_fire=false
+
 func _input(event: InputEvent) -> void:
 	if mode!="play" or not is_instance_valid(touch):return
+	# The gameplay HUD has native multi-touch handling; ignore emulated mouse
+	# events to avoid a second press/action from the same finger.
+	if event is InputEventMouse and event.device==InputEvent.DEVICE_ID_EMULATION:
+		get_viewport().set_input_as_handled();return
 	if event is InputEventMouseButton and not OS.has_feature("mobile") and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
 		mouse_fire=false
-	if event is InputEventMouseMotion and not OS.has_feature("mobile") and event.device!=InputEvent.DEVICE_ID_EMULATION and touch.move_id<0 and touch.aim_id<0:
+	if event is InputEventMouseMotion and not OS.has_feature("mobile") and touch.move_id<0 and touch.aim_id<0:
 		directional_input=false;mouse_pos=event.position;mouse_seen=true
-	if event is InputEventScreenTouch and not event.pressed:
+	if event is InputEventScreenTouch:
+		if event.pressed and not event.canceled:
+			if begin_touch(event):get_viewport().set_input_as_handled()
+			return
 		if event.index==touch.move_id:
 			touch.move_id=-1;touch.move_vector=Vector2.ZERO
 			get_viewport().set_input_as_handled()
 		if event.index==touch.aim_id:
-			touch.aim_id=-1
+			touch.aim_id=-1;touch.aim_vector=Vector2.ZERO
 			get_viewport().set_input_as_handled()
-		touch.queue_redraw()
+		if hud_touches.has(event.index):
+			var b=hud_touches[event.index]
+			hud_touches.erase(event.index)
+			get_viewport().set_input_as_handled()
+			if not event.canceled and is_instance_valid(b) and not b.disabled and b.is_visible_in_tree() and b.get_global_rect().has_point(event.position):
+				b.pressed.emit()
+		if is_instance_valid(touch):touch.queue_redraw()
 	elif event is InputEventScreenDrag:
 		var owned=false
 		if event.index==touch.move_id:
 			touch.move_vector=((event.position-touch.move_origin)/64).limit_length(1);owned=true
-			directional_input=true;mouse_seen=false
-			update_directional_aim(touch.move_vector)
-		# The right finger only fires, even if dragged across the screen.
-		if event.index==touch.aim_id:owned=true
-		if owned:
+			if touch.aim_id<0:update_move_facing(touch.move_vector)
+		if event.index==touch.aim_id:
+			touch.aim_vector=((event.position-touch.aim_origin)/55).limit_length(1);owned=true
+			update_stick_aim(touch.aim_vector)
+		if owned or hud_touches.has(event.index):
 			touch.queue_redraw();get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode=="play" and is_instance_valid(touch):
-		touch.reset();mouse_fire=false
+		clear_play_touches()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if mode!="play" or not is_instance_valid(touch):return
-	if event is InputEventScreenTouch and event.pressed:
-		if event.position.x<get_viewport().get_visible_rect().size.x*.5 and touch.move_id<0:
-			directional_input=true;mouse_seen=false;mouse_fire=false
-			touch.move_id=event.index;touch.move_origin=event.position;touch.move_vector=Vector2.ZERO
-		elif event.position.x>=get_viewport().get_visible_rect().size.x*.5 and touch.aim_id<0:
-			directional_input=true;mouse_seen=false;mouse_fire=false
-			touch.aim_id=event.index;touch.aim_origin=event.position
-			update_directional_aim(touch.move_vector)
-			# Fire immediately on a tap; holding repeats at the weapon's cadence.
-			fire_weapon()
-		touch.queue_redraw()
+	if event is InputEventScreenTouch and event.pressed and not event.canceled:
+		if begin_touch(event):get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and not OS.has_feature("mobile") and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index==MOUSE_BUTTON_LEFT:
 			directional_input=false;mouse_fire=event.pressed;mouse_pos=event.position;mouse_seen=true
@@ -995,12 +1045,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_C:activate_field()
 		if event.keycode==KEY_SHIFT:activate_boost()
 
-func update_directional_aim(direction: Vector2) -> void:
+func update_move_facing(direction: Vector2) -> void:
 	if direction.length()<=.13:return
 	var heading=Vector3(direction.x,0,direction.y).normalized()
 	resolve_aim(heading,float(weapon.range)*.82,false)
 	actor.rotation.y=atan2(-aim.x,-aim.z)
-	formation_heading=heading
+
+func update_stick_aim(direction: Vector2) -> void:
+	if direction.length()<=.13:return
+	# Deflection is relative to the initial touch, never an absolute screen
+	# coordinate. The camera projection makes the aim follow the thumb.
+	var heading=Combat.screen_direction(camera,actor.position+Vector3.UP*.9,direction.normalized())
+	resolve_aim(heading,float(weapon.range)*.82,false)
+	actor.rotation.y=atan2(-aim.x,-aim.z)
 
 func aim_at_mouse() -> void:
 	var diff=Combat.flat(Combat.screen_plane(camera,mouse_pos,.9)-actor.position)
@@ -1073,11 +1130,13 @@ func _process(delta: float) -> void:
 	track_camera(actor.position,delta)
 	movement_amount=movement.length()
 	if movement_amount>.15:formation_heading=movement.normalized()
-	if directional_input or OS.has_feature("mobile") or touch.aim_id>=0 or touch.move_id>=0:
-		update_directional_aim(d)
+	if touch.aim_id>=0:
+		update_stick_aim(touch.aim_vector)
+	elif directional_input or OS.has_feature("mobile") or touch.move_id>=0:
+		update_move_facing(d)
 	elif mouse_seen:aim_at_mouse()
 	elif movement_amount>.13:
-		update_directional_aim(d)
+		update_move_facing(d)
 	actor.rotation.y=atan2(-aim.x,-aim.z)
 	var is_aiming=touch.aim_id>=0 or mouse_seen or mouse_fire or Input.is_physical_key_pressed(KEY_F)
 	var reload_progress=1.0-reload_time/float(weapon.reload) if reload_time>0 else -1.0
@@ -1840,7 +1899,7 @@ func pause_game() -> void:
 	if mode!="play":return
 	save_checkpoint()
 	mode="pause"
-	touch.reset();mouse_fire=false
+	clear_play_touches()
 	pause_panel=panel(ui,.06,.25,.94,.74,Vector4.ZERO,.97)
 	pause_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	var v=layout(pause_panel,0,0,1,1,Vector4(20,20,-20,-20))
@@ -1848,11 +1907,10 @@ func pause_game() -> void:
 	button(v,"CONTINUAR",func():mode="play";pause_panel.queue_free(),true)
 	button(v,"REINICIAR CHECKPOINT",func():start_stage(active_stage,true))
 	button(v,"MENU PRINCIPAL",show_menu)
-	text_label(v,"Celular: direcional esquerdo anda e aponta; toque ou segure à direita para disparar. PC: WASD, mouse, R, Espaço, G (granada), C (campo), Shift (impulso).",17)
+	text_label(v,"Celular: analógico esquerdo anda; segure e arraste o direito para virar e atirar continuamente. PC: WASD, mouse, R, Espaço, G (granada), C (campo), Shift (impulso).",17)
 func mission_failed() -> void:
 	mode="failed"
-	mouse_fire=false
-	touch.reset()
+	clear_play_touches()
 	var p=panel(ui,.045,.30,.955,.75,Vector4.ZERO,.98)
 	p.mouse_filter=Control.MOUSE_FILTER_STOP
 	var v=layout(p,0,0,1,1,Vector4(18,20,-18,-20))

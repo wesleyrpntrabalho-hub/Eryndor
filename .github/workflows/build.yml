@@ -83,7 +83,7 @@ jobs:
       - name: Set build revision
         run: |
           echo "BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-          printf '{"build":%s,"abi":1,"version":"0.8.0"}\n' "$GITHUB_RUN_NUMBER" > build_info.json
+          printf '{"build":%s,"abi":1,"version":"0.8.1"}\n' "$GITHUB_RUN_NUMBER" > build_info.json
           sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" export_presets.cfg
       - name: Configure Android SDK and signing
         shell: bash
@@ -129,7 +129,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify dist/Eryndor.apk
           SHA="$(sha256sum dist/eryndor-patch.pck | cut -d' ' -f1)"
           SIZE="$(wc -c < dist/eryndor-patch.pck)"
-          printf '{"protocol":1,"build":%s,"abi":1,"size":%s,"sha256":"%s","version":"0.8.0"}\n' "$BUILD" "$SIZE" "$SHA" > dist/manifest.json
+          printf '{"protocol":1,"build":%s,"abi":1,"size":%s,"sha256":"%s","version":"0.8.1"}\n' "$BUILD" "$SIZE" "$SHA" > dist/manifest.json
           cp dist/manifest.json dist/eryndor-update.json
       - name: Export Windows
         run: |
@@ -154,7 +154,7 @@ jobs:
           set -euo pipefail
           files=(dist/Eryndor.apk dist/Eryndor-Windows.zip dist/eryndor-patch.pck dist/manifest.json dist/eryndor-update.json)
           for preview in dist/Eryndor-*.png; do [ ! -s "$preview" ] || files+=("$preview"); done
-          gh release create "content-$BUILD" "${files[@]}" --target "$GITHUB_SHA" --title "Eryndor 0.8.0 • conteúdo $BUILD" --notes-file dist/manifest.json --latest
+          gh release create "content-$BUILD" "${files[@]}" --target "$GITHUB_SHA" --title "Eryndor 0.8.1 • conteúdo $BUILD" --notes-file dist/manifest.json --latest
       - name: Verify anonymous update from published GitHub release
         run: |
           set -euo pipefail
