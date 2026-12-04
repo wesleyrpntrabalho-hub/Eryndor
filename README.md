@@ -1,7 +1,7 @@
 # ERYNDOR — Primeiro Contato
-**Versão 0.6.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 0.7.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
-Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate de mira independente. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final, vozes ou animação esquelética).
+Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate de mira independente. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final ou vozes; animações procedurais articuladas).
 
 ## Como jogar
 - **Android:** toque/arraste à esquerda para movimentar. Toque à direita para mirar e atirar; arraste com o dedo direito para ajustar a direção enquanto dispara. Solte para parar. Botões inferiores recarregam e usam a lâmina. Movimentação e disparo funcionam simultaneamente.
@@ -25,6 +25,12 @@ Cada push na branch main testa o jogo, gera APK e Windows, exporta o conteúdo P
 O APK 0.2.0, que já consultava as releases públicas via API, recebe 0.3.0 pelo mecanismo anterior. O conteúdo 0.3.0 também verifica o novo manifesto em segundo plano quando executado por um launcher anterior; a atualização é aplicada na próxima abertura do app. O APK 0.1.0 anterior à publicação do repositório ainda exige seu token de leitura opcional para obter o primeiro patch; o bootstrap original não pode ser modificado sem instalar outro APK. Nunca compartilhe token no chat nem o inclua no código.
 
 O launcher integrado permanece estável; atualizações de motor ou ABI exigem um instalador novo. Os testes automatizados verificam o cache legado, recusa de hash/tamanho/ABI incorretos, recuperação de pack corrompido, instalação real de um PCK e preservação do perfil. Depois de publicar, o CI consulta o manifesto e baixa o pack público sem credenciais.
+
+### 0.7.0 · Animações de combate
+- Articulações de quadris, joelhos, tornozelos, ombros, cotovelos, mãos e pescoço. Corrida frontal, lateral e de costas, respiração e poses de mira a duas mãos.
+- Recuo visual, carregadores extraídos e recolocados, recarga específica da escopeta, golpe de lâmina térmica e reação a impactos.
+- Aliados animam a movimentação, disparo, socorro, ordens, queda e recuperação. Criaturas movem patas, asas e mandíbulas de acordo com perseguição, ataque e morte.
+- Animações no arsenal e testes das quatro armas, cinco criaturas e tempos de combate. Gráficos, regras, dificuldade, mapas, campanha e saves preservados.
 
 ### 0.6.0 · Combate e inteligência tática
 - Projeção de mira pela câmera, dois toques independentes com captura de soltura, carabina/fuzil/SMG mais precisos, escopeta com dispersão em leque, recuo controlado e origem real do disparo na boca da arma.
@@ -61,4 +67,4 @@ O launcher integrado permanece estável; atualizações de motor ou ABI exigem u
 **Assinatura:** sem os secrets ERYNDOR_KEYSTORE_BASE64, ERYNDOR_KEY_ALIAS e ERYNDOR_KEY_PASSWORD, o CI gera APK debug com chave temporária. Atualizações de conteúdo continuam funcionando. Para substituição de APK sem desinstalar, configure uma chave estável antes de distribuir a versão definitiva. Nunca versione a chave privada.
 
 ## Próximas revisões
-Arte final e rigging de personagens, animações, iluminação e performance em Android real, áudio completo, mais zonas nas três fases, direção de arte e narrativa cinematográfica refinadas.
+Cobertura, granadas e habilidades táticas; diálogos e interação ambiental; áudio, direção de arte e narrativa cinematográfica refinadas.

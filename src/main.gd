@@ -6,7 +6,8 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "0.6.0"
+const VERSION = "0.7.0"
+const Pose = preload("res://src/pose.gd")
 const Combat = preload("res://src/combat_math.gd")
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
 const ROLES = ["Força de Exploração e Combate","Suporte tático","Comandante","Engenharia","Medicina e biologia","Piloto e navegador","Logística e comunicações","Cronista","Registro e apoio"]
@@ -983,12 +984,20 @@ func resolve_aim(raw: Vector3,distance: float,assist: bool) -> void:
 func _process(delta: float) -> void:
 	if mode=="wardrobe":
 		if preview_auto:set_preview_angle(preview_yaw+delta*.6);preview_auto=true
+		if is_instance_valid(preview):Pose.soldier(preview,delta)
 		return
 	if mode in ["menu","codex","settings"]:
-		if is_instance_valid(preview): preview.rotation.y+=delta*.30
+		if is_instance_valid(preview):
+			preview.rotation.y+=delta*.30;Pose.soldier(preview,delta)
 		return
 	if mode=="interlude":
-		if is_instance_valid(preview):preview.rotation.y+=delta*.17
+		if is_instance_valid(preview):
+			preview.rotation.y+=delta*.17;Pose.soldier(preview,delta)
+		return
+	if mode=="failed":
+		if is_instance_valid(actor) and hp<=0:Pose.soldier(actor,delta,Vector3.ZERO,false,-1.0,true)
+		for t in team:
+			if t.down or t.injured:Pose.soldier(t.node,delta,Vector3.ZERO,false,-1.0,true)
 		return
 	if mode!="play":return
 	delta=minf(delta,.05)
@@ -1021,9 +1030,9 @@ func _process(delta: float) -> void:
 	elif movement_amount>.15:
 		aim=movement.normalized();aim_distance=float(weapon.range)*.8
 	actor.rotation.y=atan2(-aim.x,-aim.z)
-	animate_walk(actor,elapsed,movement_amount)
-	var gun=actor.get_node_or_null("Body/Gun")
-	if gun:gun.position.z=-.45+recoil*.075
+	var is_aiming=touch.aim_id>=0 or mouse_seen or mouse_fire or Input.is_physical_key_pressed(KEY_F)
+	var reload_progress=1.0-reload_time/float(weapon.reload) if reload_time>0 else -1.0
+	Pose.soldier(actor,delta,(actor.position-pos)/maxf(delta,.001),is_aiming,reload_progress)
 	if touch.aim_id>=0:
 		touch_start_delay=maxf(0.0,touch_start_delay-delta)
 		if touch_start_delay<=0:
@@ -1058,15 +1067,6 @@ func actor_move(from: Vector3,to: Vector3) -> Vector3:
 			step-=outward*minf(0.0,step.dot(outward))
 	return world.move_pos(from,from+step)
 
-func animate_walk(n: Node3D,t: float,m: float) -> void:
-	var body=n.get_node_or_null("Body")
-	if not is_instance_valid(body):return
-	var left=body.get_node_or_null("LegL")
-	var right=body.get_node_or_null("LegR")
-	if left and right:
-		left.rotation.x=sin(t*12)*.64*m
-		right.rotation.x=-sin(t*12)*.64*m
-		body.position.y=absf(sin(t*12))*.05*m
 func reload_weapon() -> void:
 	if mode=="play" and reload_time<=0 and ammo<weapon.mag and reserve>0:
 		reload_time=weapon.reload
@@ -1135,6 +1135,7 @@ func fire_weapon() -> void:
 		if reserve==0:hint.text="Sem munição. Use a lâmina térmica ou recolha suprimentos."
 		return
 	actor.rotation.y=atan2(-aim.x,-aim.z)
+	Pose.prepare_fire(actor)
 	ammo-=1;fire_cd=float(weapon.delay)
 	play_sound(["shot","shotgun","smg","carbine"][int(actor_cfg.weapon)])
 	var spread=float(weapon.spread)*(1+movement_amount*.32+recoil*.40)
@@ -1155,6 +1156,7 @@ func fire_weapon() -> void:
 		var end=start+offset.normalized()*minf(offset.length(),world.shot_limit(start,offset.normalized(),offset.length()))
 		muzzle_flash(end)
 	recoil=minf(1.2,recoil+[.29,.72,.20,.40][int(actor_cfg.weapon)])
+	Pose.kick(actor)
 
 func apply_shot(ray: Dictionary,damage: float,ally: bool,source: int=-1) -> bool:
 	var origin: Vector3=ray.start;var finish: Vector3=ray.end
@@ -1205,10 +1207,11 @@ func damage_enemy(e: Dictionary, damage: float, source: int=-1) -> void:
 		e.tag.hide()
 		e["dead"]=true
 		# Brief collapse rather than enemies disappearing before the shot lands.
-		effects.append({"node":e.node,"time":.32,"sink":true})
+		effects.append({"node":e.node,"time":.70,"collapse":true,"duration":.70})
 func melee() -> void:
 	if mode!="play" or melee_cd>0:return
 	melee_cd=.88
+	Pose.trigger(actor,"melee",.52)
 	play_sound("blade")
 	for e in enemies:
 		if e.hp>0 and actor.position.distance_to(e.node.position)<(3.6 if e.kind==3 else 2.35) and world.line_clear(actor.position,e.node.position,.1):
@@ -1240,9 +1243,8 @@ func update_effects(delta: float) -> void:
 				fx.velocity.y-=delta*9.0
 			if fx.has("expand"):
 				fx.node.scale*=1.0+float(fx.expand)*delta
-			if fx.has("sink"):
-				fx.node.position.y-=delta*1.8
-				fx.node.rotation.z+=delta*2.5
+			if fx.has("collapse"):
+				Pose.alien_collapse(fx.node,clampf(1.0-float(fx.time)/float(fx.duration),0,1))
 		if effects[i].time<=0:
 			if is_instance_valid(effects[i].node):effects[i].node.queue_free()
 			effects.remove_at(i)
@@ -1260,7 +1262,7 @@ func heal_squad(amount: float,final_group: bool=false) -> void:
 	for t in team:
 		if t.injured:continue
 		if final_group and t.down:
-			t.down=false;t.hp=30.0;t.node.rotation.z=0
+			t.down=false;t.hp=30.0
 		elif not t.down:t.hp=minf(100,float(t.hp)+amount)
 	refresh_squad_health()
 
@@ -1272,8 +1274,9 @@ func ally_record(id: int) -> Dictionary:
 func hurt_ally(t: Dictionary,damage: float) -> void:
 	if t.is_empty() or t.injured or t.down:return
 	t.hp=maxf(0,float(t.hp)-damage*(.72 if t.id<=2 else .83))
+	Pose.hit(t.node)
 	if t.hp<=0:
-		t.down=true;t.node.rotation.z=PI*.48
+		t.down=true
 		radio("%s: sem mobilidade! Darian, preciso de ajuda!"%CREW[t.id].get_slice(" ",0),true)
 	elif t.hp<30:radio("%s: integridade crítica!"%CREW[t.id].get_slice(" ",0))
 	refresh_squad_health()
@@ -1291,13 +1294,15 @@ func assist_teammate() -> void:
 	if mode!="play":return
 	var t=nearby_downed()
 	if t.is_empty():return
-	t.down=false;t.hp=35.0;t.node.rotation.z=0;t.support_cd=15.0
+	t.down=false;t.hp=35.0;t.support_cd=15.0
+	Pose.trigger(actor,"rescue",.65)
 	refresh_squad_health()
 	radio("DARIAN · "+CREW[t.id].get_slice(" ",0)+", de volta à formação!",true)
 
 func cycle_squad_order() -> void:
 	if mode!="play":return
 	squad_order=(squad_order+1)%ORDERS.size()
+	Pose.trigger(actor,"order",.58)
 	if squad_order==1:hold_position=actor.position
 	radio(["BREK · Reagrupando em formação.","BREK · Setor marcado. Protejam os pesquisadores.","GALEN / BREK · Concentrem fogo no alvo de Darian."][squad_order],true)
 	if is_instance_valid(order_button):order_button.text="ORDEM: "+ORDERS[squad_order]
@@ -1334,10 +1339,12 @@ func update_team(delta: float) -> void:
 		var n: Node3D=t.node
 		if t.injured or t.down:
 			t.tag.text=CREW[t.id].get_slice(" ",0)+(" · FERIDA" if t.injured else " · SOCORRO")
-			t.tag.modulate=Color("#f7a17e");n.rotation.z=PI*.48
+			t.tag.modulate=Color("#f7a17e");t.tag.position.y=.64
+			Pose.soldier(n,delta,Vector3.ZERO,false,-1.0,true)
 			# Preserve rescue: a downed soldier stays until helped or sector secured.
 			continue
 		var combatant=t.id<=2
+		t.tag.position.y=2.28
 		t.tag.modulate=Color("#9ddbd4") if combatant else Color("#d6c6a0")
 		t.tag.text=CREW[t.id].get_slice(" ",0)+(" · REC" if t.reload>0 else (" · %d%%"%int(t.hp) if t.hp<60 else ""))
 		var side=-1.0 if t.id==1 or t.id==3 else 1.0
@@ -1354,6 +1361,7 @@ func update_team(delta: float) -> void:
 		var dst=world.navigate(n.position,desired,.35)
 		var diff=Combat.flat(dst-n.position)
 		var speed=6.8 if diff.length()>4.0 else 5.3
+		var old_position=n.position
 		if diff.length()>.55:
 			var v=diff.normalized()
 			# Maintain separation, especially at corridor mouths.
@@ -1365,8 +1373,6 @@ func update_team(delta: float) -> void:
 			v=(v+separation.limit_length(.35)).normalized()
 			n.position=world.move_pos(n.position,n.position+v*minf(speed*delta,diff.length()))
 			n.rotation.y=atan2(-v.x,-v.z)
-			animate_walk(n,elapsed+i*.6,1)
-		else:animate_walk(n,elapsed,0)
 		t.cd=maxf(0,float(t.cd)-delta)
 		t.support_cd=maxf(0,float(t.support_cd)-delta)
 		if combatant:
@@ -1374,31 +1380,46 @@ func update_team(delta: float) -> void:
 				t.reload=maxf(0,float(t.reload)-delta)
 				if t.reload==0:t.mag=int(ally_weapon.mag)
 			if not focus_enemy.is_empty():
+				var facing=Combat.flat(focus_enemy.node.position-n.position).normalized()
+				n.rotation.y=atan2(-facing.x,-facing.z)
+			var progress=1.0-float(t.reload)/(float(ally_weapon.reload)*1.25) if t.reload>0 else -1.0
+			Pose.soldier(n,delta,(n.position-old_position)/maxf(delta,.001),not focus_enemy.is_empty(),progress)
+			if not focus_enemy.is_empty():
 				var dir=Combat.flat(focus_enemy.node.position-n.position).normalized()
-				n.rotation.y=atan2(-dir.x,-dir.z)
 				if t.cd<=0 and t.reload<=0:
 					if t.mag<=0:t.reload=float(ally_weapon.reload)*1.25
 					else:
 						var dist=n.position.distance_to(focus_enemy.node.position)
+						Pose.prepare_fire(n)
 						var ray=weapon_ray(n,dir,dist,float(ally_weapon.range),rng.randf_range(-.012,.012))
 						apply_shot(ray,float(ally_weapon.damage)*(.48 if focus_enemy.kind!=3 else .28),true,t.id)
 						t.mag-=1;t.cd=maxf(.28,float(ally_weapon.delay)*2.9)+rng.randf_range(0,.12)
+						var muzzle=n.get_node_or_null("Body/Gun/Muzzle")
+						if muzzle:
+							var glow=M.ellipsoid(scene_world,muzzle.global_position,Vector3(.14,.14,.22),M.mat(Color("#fff0c9"),0,2.5),8)
+							effects.append({"node":glow,"time":.05})
+						Pose.kick(n)
 		elif t.support_cd<=0 and n.position.distance_to(actor.position)<5.5 and world.line_clear(n.position,actor.position,.12):
 			if t.id==4 and hp<76:
 				hp=minf(100,hp+9);t.support_cd=28.0
+				Pose.trigger(n,"support",.72)
 				radio("SORIN · Darian, apliquei um agente estabilizador.")
 			elif t.id==4:
 				for ally in team:
 					if not ally.down and not ally.injured and ally.hp<55 and ally.node.position.distance_to(n.position)<5.5:
 						ally.hp=minf(100,float(ally.hp)+12);t.support_cd=28.0;refresh_squad_health()
+						Pose.trigger(n,"support",.72)
 						radio("SORIN · Estabilizando "+CREW[ally.id].get_slice(" ",0)+".")
 						break
 			elif t.id==3 and shield<max_shield*.6:
 				shield=minf(max_shield,shield+12);t.support_cd=32.0
+				Pose.trigger(n,"support",.72)
 				radio("NERIS · Reparo de campo na blindagem concluído.")
 			elif t.id==3 and reserve<int(weapon.mag*1.5):
 				reserve+=int(weapon.mag*.75);t.support_cd=32.0
+				Pose.trigger(n,"support",.72)
 				radio("NERIS · Transferindo munição de emergência.")
+		if not combatant:Pose.soldier(n,delta,(n.position-old_position)/maxf(delta,.001))
 
 func spawn_enemy(kind: int,position_at: Vector3,elite: bool=false) -> void:
 	var n=M.alien(kind)
@@ -1418,7 +1439,7 @@ func spawn_enemy(kind: int,position_at: Vector3,elite: bool=false) -> void:
 	tag.modulate=Color("#f7cb8c");tag.text=ENEMY_NAMES[kind]+(" · ELITE" if elite else "")+" 100%";tag.visible=false;n.add_child(tag)
 	enemies.append({"node":n,"kind":kind,"hp":h,"max_hp":h,"cd":rng.randf_range(.6,1.4),"phase":rng.randf_range(0,TAU),"dead":false,"elite":elite,
 		"state":"pursue","timer":0.0,"target_id":-1,"retarget":0.0,"hit_time":0.0,"stagger":0.0,"tag":tag,
-		"warning":null,"attack_dir":Vector3(0,0,-1),"attack_origin":n.position,"attack_point":n.position,"landed":false,"ranged":kind==4 and elite})
+		"warning":null,"attack_dir":Vector3(0,0,-1),"attack_origin":n.position,"attack_point":n.position,"landed":false,"ranged":kind==4 and elite,"pose_pos":n.position})
 func spawn_group(point: Vector3,room_id: int,count: int,secondary: bool=false) -> void:
 	var angle_offset=rng.randf_range(0,TAU)
 	for i in range(count):
@@ -1569,15 +1590,9 @@ func update_enemies(delta: float) -> void:
 		if e.retarget<=0 and e.state=="pursue":choose_threat(e)
 		var focus=threat_position(int(e.target_id))
 		var dist=Combat.flat(focus-n.position).length()
-		var body=n.get_node_or_null("Body")
-		if kind==0:
-			body.position.y=.38+sin(elapsed*7+e.phase)*.21
-			for wing_name in ["WingL","WingR"]:
-				var wing=body.get_node_or_null(wing_name)
-				if wing:wing.rotation.z=sin(elapsed*25)*(1 if wing_name=="WingL" else -1)*.62
-		else:body.position.y=sin(elapsed*10+e.phase)*.06
-		body.rotation.z=sin(e.hit_time*27.0)*e.hit_time*.65 if kind!=3 else 0
-		body.scale.y=.9 if e.state=="windup" else (1.06 if e.hit_time>0 else 1.0)
+		var pose_speed=Combat.flat(n.position-e.pose_pos).length()/maxf(delta,.001)
+		e.pose_pos=n.position
+		Pose.alien(n,kind,delta,e.state,pose_speed,float(e.hit_time),float(e.phase))
 		e.tag.visible=kind!=3 and (e.hit_time>0 or e==aim_target or e.state=="windup")
 		if e.state=="windup":
 			if is_instance_valid(e.warning):
@@ -1631,6 +1646,7 @@ func hurt(amount: float) -> void:
 	var absorbed=minf(shield,amount*.77)
 	shield-=absorbed
 	hp=maxf(0,hp-(amount-absorbed))
+	Pose.hit(actor)
 	flash_time=.38
 	play_sound("hit")
 func create_charges() -> void:

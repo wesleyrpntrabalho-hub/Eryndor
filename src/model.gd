@@ -159,27 +159,39 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		leg.position = Vector3(i*.17,.89,0)
 		body.add_child(leg)
 		limb(leg,Vector3.ZERO,Vector3(0,-.38,0),.145,pants)
-		ellipsoid(leg,Vector3(0,-.36,-.075),Vector3(.125,.16,.12),armor)
-		limb(leg,Vector3(0,-.41,0),Vector3(0,-.73,0),.115,dark)
-		bevel(leg,Vector3(0,-.65,-.07),Vector3(.20,.28,.16),armor)
-		bevel(leg,Vector3(0,-.81,-.085),Vector3(.24,.16,.42),dark)
+		var knee=Node3D.new();knee.name="Knee";knee.position=Vector3(0,-.38,0);leg.add_child(knee)
+		ellipsoid(knee,Vector3(0,.02,-.075),Vector3(.125,.16,.12),armor)
+		limb(knee,Vector3(0,-.03,0),Vector3(0,-.35,0),.115,dark)
+		bevel(knee,Vector3(0,-.27,-.07),Vector3(.20,.28,.16),armor)
+		var ankle=Node3D.new();ankle.name="Ankle";ankle.position=Vector3(0,-.37,0);knee.add_child(ankle)
+		bevel(ankle,Vector3(0,-.06,-.085),Vector3(.24,.16,.42),dark)
+		box(ankle,Vector3(0,0,-.21),Vector3(.20,.045,.19),edge)
 		var arm = Node3D.new()
+		arm.name="ArmL" if i==-1 else "ArmR"
 		arm.position = Vector3(i*.39*bulk,1.42,0)
 		body.add_child(arm)
 		ellipsoid(arm,Vector3.ZERO,Vector3(.21*bulk,.195,.22),armor,14)
 		var pauldron = bevel(arm,Vector3(i*.07,.055,-.055),Vector3((.23+shoulders*.055)*bulk,.16+shoulders*.035,.31+shoulders*.04),edge)
 		if shoulders==2 and not civilian:
 			bevel(arm,Vector3(i*.17,-.10,-.02),Vector3(.14,.21,.30),armor)
-		bevel(arm,Vector3(i*.015,-.27,-.23),Vector3(.19,.18,.25),armor)
 		bevel(leg,Vector3(0,-.17,-.09),Vector3(.24,.25,.15),armor)
-		box(leg,Vector3(0,-.75,-.21),Vector3(.20,.045,.19),edge)
 		pauldron.rotation.z = -i*.26
 		box(arm,Vector3(i*.18,.02,-.04),Vector3(.035,.09,.20),dark)
 		if not civilian:
 			box(arm,Vector3(i*.19,.035,-.05),Vector3(.025,.04,.10),glass)
-		limb(arm,Vector3(0,-.06,0),Vector3(i*.03,-.26,-.12),.105,pants)
-		limb(arm,Vector3(i*.03,-.26,-.12),Vector3(-i*.11,-.27,-.43),.106,armor)
-		ellipsoid(arm,Vector3(-i*.11,-.27,-.43),Vector3(.105,.09,.12),dark)
+		var elbow=Node3D.new();elbow.name="Elbow";elbow.position=Vector3(i*.03,-.26,-.12);arm.add_child(elbow)
+		limb(arm,Vector3(0,-.06,0),elbow.position,.105,pants)
+		limb(elbow,Vector3.ZERO,Vector3(-i*.14,-.01,-.31),.106,armor)
+		bevel(elbow,Vector3(-i*.015,-.01,-.11),Vector3(.19,.18,.25),armor)
+		var hand=Node3D.new();hand.name="Hand";hand.position=Vector3(-i*.14,-.01,-.31);elbow.add_child(hand)
+		ellipsoid(hand,Vector3.ZERO,Vector3(.105,.09,.12),dark)
+		if i==1 and not civilian:
+			var blade=Node3D.new();blade.name="Blade";hand.add_child(blade)
+			bevel(blade,Vector3(0,0,-.12),Vector3(.105,.12,.26),dark)
+			bevel(blade,Vector3(0,0,-.26),Vector3(.23,.075,.075),steel)
+			var core=bevel(blade,Vector3(0,0,-.53),Vector3(.10,.045,.46),mat(Color("#ffc771"),.15,1.8))
+			bevel(blade,Vector3(0,0,-.78),Vector3(.055,.032,.10),mat(Color("#fff0be"),.1,2.2))
+			blade.visible=false
 		bevel(body,Vector3(i*.24,.98,.04),Vector3(.14,.19,.22),straps)
 	# Power pack, status strips, collar and helmet.
 	bevel(body,Vector3(0,1.27,.27),Vector3(.49+pack*.025,.51+pack*.045,.26+pack*.06),dark)
@@ -198,45 +210,48 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 			box(body,Vector3(i*.16,1.13+k*.055,.465),Vector3(.095,.018,.02),straps)
 		box(body,Vector3(i*.25,1.05,.29),Vector3(.12,.26,.20),armor)
 	tube(body,Vector3(0,1.55,0),.18,.22,.11,dark)
-	ellipsoid(body,Vector3(0,1.77,0),Vector3(.201,.245,.19),skin if helmet == 2 or civilian else armor,24)
 	if not civilian:
 		for i in [-1,1]:
 			var strap=bevel(body,Vector3(i*.23,1.44,.055),Vector3(.10,.19,.48),straps)
 			strap.rotation.x=.23
 			box(body,Vector3(i*.22,1.31,-.34),Vector3(.075,.065,.025),steel)
+	var head=Node3D.new();head.name="Head";body.add_child(head)
+	ellipsoid(head,Vector3(0,1.77,0),Vector3(.201,.245,.19),skin if helmet == 2 or civilian else armor,24)
 	if helmet != 2 and not civilian:
-		ellipsoid(body,Vector3(0,1.79,-.035),Vector3(.228,.236,.22),armor,24)
-		bevel(body,Vector3(0,1.79,-.19),Vector3(.394,.20,.14),dark)
-		bevel(body,Vector3(0,1.81,-.262),Vector3(.327,.095,.035),glass)
-		bevel(body,Vector3(0,1.894,-.19),Vector3(.35,.065,.13),edge)
-		box(body,Vector3(0,1.85,-.282),Vector3(.25,.013,.009),steel)
+		ellipsoid(head,Vector3(0,1.79,-.035),Vector3(.228,.236,.22),armor,24)
+		bevel(head,Vector3(0,1.79,-.19),Vector3(.394,.20,.14),dark)
+		bevel(head,Vector3(0,1.81,-.262),Vector3(.327,.095,.035),glass)
+		bevel(head,Vector3(0,1.894,-.19),Vector3(.35,.065,.13),edge)
+		box(head,Vector3(0,1.85,-.282),Vector3(.25,.013,.009),steel)
 		for i in [-1,1]:
-			box(body,Vector3(i*.18,1.79,-.146),Vector3(.06,.11,.14),dark)
-			box(body,Vector3(i*.14,1.93,.01),Vector3(.07,.045,.19),edge)
-		bevel(body,Vector3(0,1.66,-.14),Vector3(.27,.11,.13),edge)
+			box(head,Vector3(i*.18,1.79,-.146),Vector3(.06,.11,.14),dark)
+			box(head,Vector3(i*.14,1.93,.01),Vector3(.07,.045,.19),edge)
+		bevel(head,Vector3(0,1.66,-.14),Vector3(.27,.11,.13),edge)
 		if helmet == 1:
 			for i in [-1,1]:
-				bevel(body,Vector3(i*.20,1.78,.02),Vector3(.10,.20,.24),dark)
+				bevel(head,Vector3(i*.20,1.78,.02),Vector3(.10,.20,.24),dark)
 	else:
 		var hairmat=mat(Color("#302a26") if hair!=3 else Color("#50382c"))
-		ellipsoid(body,Vector3(0,1.67,-.045),Vector3(.158,.114,.145),skin,18)
+		ellipsoid(head,Vector3(0,1.67,-.045),Vector3(.158,.114,.145),skin,18)
 		for i in [-1,1]:
-			ellipsoid(body,Vector3(i*.198,1.76,0),Vector3(.032,.057,.04),skin,14)
-			ellipsoid(body,Vector3(i*.079,1.79,-.176),Vector3(.040,.022,.013),mat(Color("#d6d5c7")),14)
-			ellipsoid(body,Vector3(i*.079,1.79,-.188),Vector3(.016,.017,.005),mat(Color("#382e29")),12)
-			var brow=bevel(body,Vector3(i*.077,1.825,-.177),Vector3(.078,.017,.020),hairmat)
+			ellipsoid(head,Vector3(i*.198,1.76,0),Vector3(.032,.057,.04),skin,14)
+			ellipsoid(head,Vector3(i*.079,1.79,-.176),Vector3(.040,.022,.013),mat(Color("#d6d5c7")),14)
+			ellipsoid(head,Vector3(i*.079,1.79,-.188),Vector3(.016,.017,.005),mat(Color("#382e29")),12)
+			var brow=bevel(head,Vector3(i*.077,1.825,-.177),Vector3(.078,.017,.020),hairmat)
 			brow.rotation.z=i*.08
-		ellipsoid(body,Vector3(0,1.75,-.189),Vector3(.037,.059,.045),skin,14)
-		bevel(body,Vector3(0,1.685,-.173),Vector3(.088,.012,.016),mat(Color("#825449")))
+		ellipsoid(head,Vector3(0,1.75,-.189),Vector3(.037,.059,.045),skin,14)
+		bevel(head,Vector3(0,1.685,-.173),Vector3(.088,.012,.016),mat(Color("#825449")))
 		if hair==0:
-			ellipsoid(body,Vector3(0,1.914,.025),Vector3(.202,.105,.185),hairmat,24)
+			ellipsoid(head,Vector3(0,1.914,.025),Vector3(.202,.105,.185),hairmat,24)
 		elif hair==1:
-			ellipsoid(body,Vector3(0,1.931,.019),Vector3(.169,.063,.162),hairmat,20)
+			ellipsoid(head,Vector3(0,1.931,.019),Vector3(.169,.063,.162),hairmat,20)
 		elif hair==2:
-			ellipsoid(body,Vector3(0,1.963,.018),Vector3(.09,.12,.176),hairmat,20)
+			ellipsoid(head,Vector3(0,1.963,.018),Vector3(.09,.12,.176),hairmat,20)
 		else:
-			ellipsoid(body,Vector3(0,1.916,.035),Vector3(.21,.118,.195),hairmat,24)
-			ellipsoid(body,Vector3(0,1.76,.20),Vector3(.095,.18,.095),hairmat,20)
+			ellipsoid(head,Vector3(0,1.916,.035),Vector3(.21,.118,.195),hairmat,24)
+			ellipsoid(head,Vector3(0,1.76,.20),Vector3(.095,.18,.095),hairmat,20)
+	for part in head.get_children():part.position-=Vector3(0,1.56,0)
+	head.position=Vector3(0,1.56,0)
 	if suit == 2:
 		for i in [-1,1]:
 			tube(body,Vector3(i*.28,1.29,.34),.105,.105,.56,edge)
@@ -245,7 +260,8 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		var gun = Node3D.new()
 		gun.name = "Gun"
 		body.add_child(gun)
-		gun.position = Vector3(.19,1.15,-.45)
+		gun.position = Vector3(.14,1.15,-.42)
+		gun.set_meta("weapon_kind",weapon)
 		var length = [.70,.76,.44,.92][weapon]
 		bevel(gun,Vector3(0,0,-length*.25),Vector3(.18,.16,length*.8),dark)
 		box(gun,Vector3(0,.085,-.10),Vector3(.15,.06,length*.50),edge)
@@ -257,10 +273,11 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		var barrel = tube(gun,Vector3(0,0,-length*.76),.043,.053,length*.57,dark)
 		barrel.rotation.x = PI/2
 		var mag=bevel(gun,Vector3(0,-.14,-.10),Vector3(.13,.24 if weapon!=1 else .11,.165),armor)
-		mag.rotation.x=.19 if weapon==0 else 0
+		mag.name="Magazine";mag.rotation.x=.19 if weapon==0 else 0
 		if weapon==1:
 			var lower=tube(gun,Vector3(0,-.065,-.44),.048,.048,.37,steel,12)
-			lower.rotation.x=PI/2
+			lower.name="MagazineTube";lower.rotation.x=PI/2
+			var slide=bevel(gun,Vector3(0,-.05,-.40),Vector3(.20,.14,.22),dark);slide.name="Pump"
 		elif weapon==3:
 			bevel(gun,Vector3(0,.02,.26),Vector3(.13,.17,.30),dark)
 		if attachment==1:
@@ -284,6 +301,8 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		muzzle.name = "Muzzle"
 		muzzle.position = Vector3(0,0,-length*1.07-(.15 if attachment==3 else 0.0))
 		gun.add_child(muzzle)
+		var grip_right=Marker3D.new();grip_right.name="GripR";grip_right.position=Vector3(.045,-.065,.075);gun.add_child(grip_right)
+		var grip_left=Marker3D.new();grip_left.name="GripL";grip_left.position=Vector3(-.16,-.025,.015 if weapon!=1 else -.035);gun.add_child(grip_left)
 	# Feet and ring help readability with camera high above.
 	return root
 
@@ -315,11 +334,14 @@ static func alien(kind: int) -> Node3D:
 			var a = Vector3(side*.34,h-.04,z)
 			var b = Vector3(side*.78,h+.02,z+.08)
 			var c = Vector3(side*1.02,.10,z+.32)
-			limb(body,a,b,.105,shell)
-			limb(body,b,c,.07,black)
+			var leg=Node3D.new();leg.name="Limb%s%d"%["L" if side<0 else "R",i];leg.position=a;body.add_child(leg)
+			limb(leg,Vector3.ZERO,b-a,.105,shell)
+			var joint=Node3D.new();joint.name="Joint";joint.position=b-a;leg.add_child(joint)
+			limb(joint,Vector3.ZERO,c-b,.07,black)
 		ellipsoid(body,Vector3(side*.22,h+.02,-.80),Vector3(.09,.08,.09),gem)
-		limb(body,Vector3(side*.18,h-.11,-.67),Vector3(side*.40,h-.16,-1.11),.085,shell)
-		limb(body,Vector3(side*.40,h-.16,-1.11),Vector3(side*.23,h-.12,-1.32),.055,black)
+		var jaw=Node3D.new();jaw.name="JawL" if side<0 else "JawR";jaw.position=Vector3(side*.18,h-.11,-.67);body.add_child(jaw)
+		limb(jaw,Vector3.ZERO,Vector3(side*.22,-.05,-.44),.085,shell)
+		limb(jaw,Vector3(side*.22,-.05,-.44),Vector3(side*.05,-.01,-.65),.055,black)
 		ellipsoid(body,Vector3(side*.33,h+.10,-.59),Vector3(.10,.09,.12),gem,10)
 		if kind == 0 or kind == 3:
 			var wing = ellipsoid(body,Vector3(side*.87,h+.16,.16),Vector3(.86,.04,.53),mat(Color("#997a5b"),.28,0,.36))
@@ -336,8 +358,9 @@ static func alien(kind: int) -> Node3D:
 			for side in [-1,1]:
 				limb(body,Vector3(side*.31,h+.27,.48+i*.22),Vector3(side*.62,h+.60,.60+i*.24),.065,ridge)
 		for side in [-1,1]:
-			limb(body,Vector3(side*.27,h+.16,-.65),Vector3(side*.69,h+.65,-.85),.11,shell)
-			limb(body,Vector3(side*.69,h+.65,-.85),Vector3(side*.91,h+.38,-1.28),.065,black)
+			var crest=Node3D.new();crest.name="CrestL" if side<0 else "CrestR";crest.position=Vector3(side*.27,h+.16,-.65);body.add_child(crest)
+			limb(crest,Vector3.ZERO,Vector3(side*.42,.49,-.20),.11,shell)
+			limb(crest,Vector3(side*.42,.49,-.20),Vector3(side*.64,.22,-.63),.065,black)
 		root.scale = Vector3.ONE * scale_factor
 		root.scale.y = 2.5
 	else:

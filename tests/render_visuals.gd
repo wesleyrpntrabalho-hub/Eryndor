@@ -1,4 +1,5 @@
 extends SceneTree
+const P=preload("res://src/pose.gd")
 func _initialize() -> void:
 	call_deferred("run")
 func capture(file: String) -> void:
@@ -15,6 +16,17 @@ func run() -> void:
 	await capture("Eryndor-Menu.png")
 	game.show_wardrobe()
 	await capture("Eryndor-Arsenal.png")
+	game.set_process(false)
+	game.set_preview_angle(PI*.75)
+	var run_dir=Vector3.FORWARD.rotated(Vector3.UP,game.preview.rotation.y)*5.5
+	for j in range(18):P.soldier(game.preview,.016,run_dir,true)
+	await capture("Eryndor-Animacao-Corrida.png")
+	for j in range(24):P.soldier(game.preview,.016,Vector3.ZERO,false,.35)
+	await capture("Eryndor-Animacao-Recarga.png")
+	P.trigger(game.preview,"melee",.52)
+	for j in range(11):P.soldier(game.preview,.016)
+	await capture("Eryndor-Animacao-Lamina.png")
+	game.set_process(true)
 	game.wardrobe_tab=1
 	game.profile.characters[0].visor=1
 	game.profile.characters[0].shoulder=2
@@ -50,6 +62,7 @@ func run() -> void:
 	await capture("Eryndor-Combate.png")
 	game.team[0].node.position=center+Vector3(1.8,0,1.0)
 	game.hurt_ally(game.team[0],999)
+	for j in range(18):P.soldier(game.team[0].node,.025,Vector3.ZERO,false,-1,true)
 	game.update_team(.01)
 	game.cycle_squad_order()
 	game.update_hud()
