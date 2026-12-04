@@ -1,5 +1,5 @@
 # ERYNDOR — Primeiro Contato
-**Versão 0.2.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 0.3.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
 Adaptação original do universo criado por Wesley. Campanha linear, câmera ortográfica elevada, tela vertical e combate de mira independente. Sem mapas aleatórios. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final, vozes ou animação esquelética).
 
@@ -17,11 +17,13 @@ Adaptação original do universo criado por Wesley. Campanha linear, câmera ort
 3. Teste automático: `godot --headless --editor --import --quit` e `godot --headless -- --smoke`. Use diretório de perfil temporário para testes.
 
 ## Builds e atualização
-Cada push na branch main dispara o workflow Build Eryndor: testa a campanha, gera APK e build Windows, exporta PCK e publica release pública com manifesto SHA-256. Arquivos: Eryndor.apk, Eryndor-Windows.zip, eryndor-patch.pck e manifest.json.
+Cada push na branch main testa o jogo, gera APK e Windows, exporta o conteúdo PCK e publica uma release pública. O manifesto estável é [eryndor-update.json](https://github.com/wesleyrpntrabalho-hub/Eryndor/releases/latest/download/eryndor-update.json). O corpo da release continua um manifesto JSON compatível com os launchers 0.1/0.2.
 
-Para instalar, baixe a versão em **Releases**, sem login. O APK inicial é instalação manual. O PCK não exige reinstalar o APK: o launcher confere builds e ABI do manifesto, baixa e verifica SHA-256, monta o pack em arquivo separado, conserva o perfil e usa o conteúdo local offline quando não há conexão. O launcher é estável; mudanças de motor/launcher/ABI exigem instalador novo.
+**Atualização automática, como Brumavale:** instale o APK inicial uma vez. Sempre que abrir o jogo conectado, o launcher consulta o manifesto público direto, sem conta, token ou limite da API do GitHub. Se houver conteúdo mais novo, baixa somente `eryndor-patch.pck`, mostra o progresso, verifica o tamanho, ABI e SHA-256, guarda o pack e carrega antes de abrir a campanha. Se a internet falhar ou o download for danificado, a versão anterior verificada e o jogo integrado continuam disponíveis. O perfil `user://profile.json` não é sobrescrito. A opção **Jogar offline** cancela a consulta; **Verificar novidades agora** nas configurações prepara a atualização para a próxima abertura.
 
-O repositório é público. O instalador 0.2.0 consulta a release pública automaticamente ao iniciar e verifica o PCK sem credenciais. O launcher embutido no 0.1.0 continua precisando de um token fine-grained opcional de leitura de Contents do repositório para receber o primeiro patch sem reinstalar. Nunca compartilhe um token no chat ou inclua-o em commits. O progresso permanece em user://profile.json; atualizações de conteúdo não alteram esse perfil.
+O APK 0.2.0, que já consultava as releases públicas via API, recebe 0.3.0 pelo mecanismo anterior. O conteúdo 0.3.0 também verifica o novo manifesto em segundo plano quando executado por um launcher anterior; a atualização é aplicada na próxima abertura do app. O APK 0.1.0 anterior à publicação do repositório ainda exige seu token de leitura opcional para obter o primeiro patch; o bootstrap original não pode ser modificado sem instalar outro APK. Nunca compartilhe token no chat nem o inclua no código.
+
+O launcher integrado permanece estável; atualizações de motor ou ABI exigem um instalador novo. Os testes automatizados verificam o cache legado, recusa de hash/tamanho/ABI incorretos, recuperação de pack corrompido, instalação real de um PCK e preservação do perfil. Depois de publicar, o CI consulta o manifesto e baixa o pack público sem credenciais.
 
 ### 0.2.0 · Revisão de arte
 - Solo procedural com trilhas de terra, musgo, umidade, pedra e placas industriais.

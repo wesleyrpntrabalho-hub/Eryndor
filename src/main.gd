@@ -3,7 +3,8 @@ const M = preload("res://src/model.gd")
 const W = preload("res://src/world.gd")
 const Touch = preload("res://src/touch_overlay.gd")
 const V = preload("res://src/visuals.gd")
-const VERSION = "0.2.0"
+const Updater = preload("res://src/update_service.gd")
+const VERSION = "0.3.0"
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
 const ROLES = ["Força de Exploração e Combate","Suporte tático","Comandante","Engenharia","Medicina e biologia","Piloto e navegador","Logística e comunicações","Cronista","Registro e apoio"]
 const TITLES = ["KARETH · A TEMPESTADE","VELDRAN · O NINHO","A NAVE ABANDONADA"]
@@ -79,6 +80,8 @@ var boss_bar: ProgressBar
 var flash_rect: ColorRect
 var pause_panel: Control
 var update_label: Label
+var manual_update: Node
+var update_button: Button
 var preview_text: Label
 var options_box: VBoxContainer
 var rng = RandomNumberGenerator.new()
@@ -102,6 +105,8 @@ func _ready() -> void:
 	add_child(audio)
 	create_sounds()
 	show_menu()
+	if not OS.has_feature("editor") and not get_tree().root.has_meta("eryndor_auto_update_checked") and not "--smoke" in OS.get_cmdline_user_args():
+		legacy_update.call_deferred()
 	if "--smoke" in OS.get_cmdline_user_args():
 		run_smoke.call_deferred()
 
@@ -316,7 +321,7 @@ func show_menu() -> void:
 	button(actions,"CAPÍTULOS",show_chapters)
 	button(actions,"ARQUIVO DO UNIVERSO",show_codex)
 	button(actions,"CONFIGURAÇÕES  /  ATUALIZAÇÕES",show_settings,false,47)
-	text_label(actions,"V"+VERSION+"  •  DESENVOLVIMENTO INICIAL",13,Color("#8199a4"),HORIZONTAL_ALIGNMENT_CENTER)
+	text_label(actions,"V"+VERSION+"  •  ATUALIZAÇÃO AUTOMÁTICA",13,Color("#8199a4"),HORIZONTAL_ALIGNMENT_CENTER)
 func show_chapters() -> void:
 	mode="menu"
 	reset_ui()
@@ -409,28 +414,56 @@ func show_settings() -> void:
 	text_label(v,"CONFIGURAÇÕES",30,Color("#def4ed"))
 	text_label(v,"Áudio e atualização do jogo",18,Color("#a4b8bc"))
 	button(v,"SOM: "+("LIGADO" if profile.sound else "DESLIGADO"),func(): profile.sound=not profile.sound; save_profile(); show_settings())
-	text_label(v,"ATUALIZAÇÃO DE CONTEÚDO",17,Color("#83c3ba"))
-	text_label(v,"As versões agora são públicas. O novo instalador verifica atualizações sem conta ou senha. Se você instalou a versão 0.1.0, o campo abaixo continua disponível para compatibilidade com o launcher antigo.",17)
-	var input=LineEdit.new()
-	input.secret=true
-	input.placeholder_text="Token GitHub (opcional)"
-	input.custom_minimum_size.y=52
-	input.add_theme_font_size_override("font_size",16)
-	v.add_child(input)
-	button(v,"SALVAR TOKEN (LAUNCHER ANTIGO)",func():
-		var cf=ConfigFile.new()
-		cf.set_value("github","token",input.text.strip_edges())
-		cf.save("user://update_config.cfg")
-		input.clear()
-		update_label.text="Acesso salvo. O jogo verifica a nova versão ao reiniciar."
-	)
-	button(v,"REMOVER TOKEN",func():
-		DirAccess.remove_absolute("user://update_config.cfg")
-		update_label.text="Token removido. O novo instalador atualiza sem credenciais."
-	)
-	button(v,"FECHAR PARA ATUALIZAR",func(): get_tree().quit(),true)
-	update_label=text_label(v,"Campanha e progresso funcionam sem internet.",16,Color("#b6d3c9"))
+	text_label(v,"ATUALIZAÇÕES AUTOMÁTICAS  ·  ATIVADAS",17,Color("#83c3ba"))
+	text_label(v,"O jogo procura novas versões ao abrir, baixa apenas o conteúdo necessário e mantém sua campanha e seus equipamentos.",17)
+	var running=Updater.installed_build()
+	text_label(v,"VERSÃO INSTALADA  •  "+VERSION+"  /  BUILD "+str(running),15,Color("#b6d3c9"))
+	var waiting=int(Updater.best_cache().get("build",0))
+	update_label=text_label(v,"Atualização baixada; reabra o jogo para aplicar." if waiting>running else "Você pode jogar mesmo sem internet.",16,Color("#b6d3c9"))
+	update_button=button(v,"VERIFICAR NOVIDADES AGORA",check_for_update,true)
+	update_button.disabled=is_instance_valid(manual_update) and manual_update.busy
+	if FileAccess.file_exists("user://update_config.cfg"):
+		button(v,"REMOVER TOKEN ANTIGO",func():
+			DirAccess.remove_absolute("user://update_config.cfg")
+			update_label.text="Token antigo removido. As atualizações públicas não precisam de login."
+		)
 	button(v,"VOLTAR",show_menu)
+
+func legacy_update() -> void:
+	# This runs only for copies of the original embedded launcher.
+	if is_instance_valid(manual_update):
+		return
+	manual_update=Updater.new()
+	add_child(manual_update)
+	await manual_update.download_latest(Updater.installed_build())
+	if mode=="settings" and is_instance_valid(update_button):
+		update_button.disabled=false
+		if int(Updater.best_cache().get("build",0))>Updater.installed_build():
+			update_label.text="Atualização baixada; reabra o jogo para aplicar."
+
+func check_for_update() -> void:
+	if is_instance_valid(manual_update) and manual_update.busy:
+		return
+	if is_instance_valid(manual_update):
+		manual_update.queue_free()
+	manual_update=Updater.new()
+	add_child(manual_update)
+	update_button.disabled=true
+	manual_update.status_changed.connect(func(message: String):
+		if mode=="settings" and is_instance_valid(update_label):
+			update_label.text=message
+	)
+	manual_update.progress_changed.connect(func(downloaded: int,total: int):
+		if mode=="settings" and is_instance_valid(update_label):
+			update_label.text="Baixando conteúdo... %d%%"%int(float(downloaded)*100.0/float(maxi(1,total)))
+	)
+	var result=await manual_update.download_latest(Updater.installed_build())
+	if mode=="settings" and is_instance_valid(update_label):
+		if result.state=="downloaded" or int(Updater.best_cache().get("build",0))>Updater.installed_build():
+			update_label.text="Novidade baixada! Feche e reabra o jogo para aplicar sem perder seu progresso."
+		if is_instance_valid(update_button):
+			update_button.disabled=false
+
 
 func bar(parent: Control, col: Color, max_value: float, height: float=10) -> ProgressBar:
 	var b=ProgressBar.new()

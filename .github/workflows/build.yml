@@ -43,6 +43,9 @@ jobs:
           timeout 90 godot --headless -- --smoke 2>&1 | tee /tmp/eryndor-test.log
           grep -q 'ERYNDOR_SMOKE: PASS' /tmp/eryndor-test.log
           ! grep -q 'SCRIPT ERROR' /tmp/eryndor-test.log
+          XDG_DATA_HOME="$(mktemp -d)" timeout 30 godot --headless --script tests/test_updates.gd 2>&1 | tee /tmp/eryndor-updates.log
+          grep -q 'ERYNDOR_UPDATES: PASS' /tmp/eryndor-updates.log
+          ! grep -q 'SCRIPT ERROR' /tmp/eryndor-updates.log
       - name: Capture gameplay previews
         run: |
           set -euo pipefail
@@ -60,7 +63,7 @@ jobs:
       - name: Set build revision
         run: |
           echo "BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-          printf '{"build":%s,"abi":1,"version":"0.2.0"}\n' "$GITHUB_RUN_NUMBER" > build_info.json
+          printf '{"build":%s,"abi":1,"version":"0.3.0"}\n' "$GITHUB_RUN_NUMBER" > build_info.json
           sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/" export_presets.cfg
       - name: Configure Android SDK and signing
         shell: bash
@@ -105,7 +108,9 @@ jobs:
           test -s dist/Eryndor.apk
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify dist/Eryndor.apk
           SHA="$(sha256sum dist/eryndor-patch.pck | cut -d' ' -f1)"
-          printf '{"build":%s,"abi":1,"sha256":"%s","version":"0.2.0"}\n' "$BUILD" "$SHA" > dist/manifest.json
+          SIZE="$(wc -c < dist/eryndor-patch.pck)"
+          printf '{"protocol":1,"build":%s,"abi":1,"size":%s,"sha256":"%s","version":"0.3.0"}\n' "$BUILD" "$SIZE" "$SHA" > dist/manifest.json
+          cp dist/manifest.json dist/eryndor-update.json
       - name: Export Windows
         run: |
           godot --headless --export-release Windows dist/Eryndor.exe
@@ -120,12 +125,23 @@ jobs:
             dist/Eryndor-Windows.zip
             dist/eryndor-patch.pck
             dist/manifest.json
+            dist/eryndor-update.json
             dist/*.png
       - name: Publish public release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          files=(dist/Eryndor.apk dist/Eryndor-Windows.zip dist/eryndor-patch.pck dist/manifest.json)
+          files=(dist/Eryndor.apk dist/Eryndor-Windows.zip dist/eryndor-patch.pck dist/manifest.json dist/eryndor-update.json)
           for preview in dist/Eryndor-*.png; do [ ! -s "$preview" ] || files+=("$preview"); done
-          gh release create "content-$BUILD" "${files[@]}" --target "$GITHUB_SHA" --title "Eryndor 0.2.0 • conteúdo $BUILD" --notes-file dist/manifest.json --latest
+          gh release create "content-$BUILD" "${files[@]}" --target "$GITHUB_SHA" --title "Eryndor 0.3.0 • conteúdo $BUILD" --notes-file dist/manifest.json --latest
+      - name: Verify anonymous update from published GitHub release
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if XDG_DATA_HOME="$(mktemp -d)" timeout 100 godot --headless --script tests/test_updates.gd -- --live-update 2>&1 | tee /tmp/eryndor-public-update.log && grep -q 'ERYNDOR_PUBLIC_UPDATE: PASS' /tmp/eryndor-public-update.log; then
+              exit 0
+            fi
+            sleep 8
+          done
+          exit 1
