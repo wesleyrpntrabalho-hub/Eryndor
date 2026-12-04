@@ -3,6 +3,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D detail_noise : repeat_enable, filter_linear_mipmap;
 uniform int biome = 0;
+uniform bool room_layout = false;
 varying vec3 surface_pos;
 
 void vertex() {
@@ -23,7 +24,7 @@ void fragment() {
 	vec3 color;
 	float wet = 0.0;
 	if (biome == 0) {
-		float track = 1.0 - smoothstep(3.65, 6.2, distance_to_trail + (med - .5) * 2.7);
+		float track = room_layout ? smoothstep(.27,.66,broad + med*.10) : 1.0 - smoothstep(3.65, 6.2, distance_to_trail + (med - .5) * 2.7);
 		vec3 moss = mix(vec3(.075,.17,.125), vec3(.24,.33,.20), med);
 		vec3 earth = mix(vec3(.16,.18,.15), vec3(.39,.35,.25), med);
 		color = mix(moss, earth, track);
@@ -32,7 +33,7 @@ void fragment() {
 		color = mix(color, vec3(.105,.19,.21), puddle*.65);
 		float groove_distance = (distance_to_trail - 1.8 + (med-.5)*.4)*4.0;
 		float grooves = exp(-groove_distance*groove_distance);
-		color *= 1.0 - grooves*.21*track;
+		if (!room_layout) { color *= 1.0 - grooves*.21*track; }
 	} else if (biome == 1) {
 		vec3 slate = mix(vec3(.16,.13,.16), vec3(.43,.32,.29), med);
 		float organic = smoothstep(.48,.69,broad + (med-.5)*.22);
@@ -42,7 +43,7 @@ void fragment() {
 		wet = organic*.64;
 	} else {
 		cx = sin(p.y*.042)*4.2;
-		float x = p.x - cx;
+		float x = room_layout ? p.x : p.x - cx;
 		vec2 grid = vec2(x/1.7, p.y/2.0);
 		float seams = max(edge(grid.x,.012),edge(grid.y,.012));
 		float bevels = max(edge(grid.x,.048),edge(grid.y,.042));
@@ -53,11 +54,11 @@ void fragment() {
 		color *= 1.0-seams*.63;
 		float rail = 1.0-smoothstep(.16,.21,abs(abs(x)-5.25));
 		float hazard = step(.5,fract(p.y*.9+x*.8));
-		color = mix(color,mix(vec3(.095,.12,.13),vec3(.57,.40,.15),hazard),rail);
+		if (!room_layout) { color = mix(color,mix(vec3(.095,.12,.13),vec3(.57,.40,.15),hazard),rail); }
 		float grate = (1.0-smoothstep(.38,.50,abs(x))) * step(.71,fract(p.y*5.0));
 		color *= 1.0-grate*.56;
 		float border = smoothstep(5.83,6.6,abs(x));
-		color = mix(color,vec3(.10,.13,.15),border);
+		if (!room_layout) { color = mix(color,vec3(.10,.13,.15),border); }
 		float slime = smoothstep(.68,.85,broad+med*.08)*smoothstep(1.4,5.9,abs(x));
 		color = mix(color,vec3(.17,.22,.165),slime*.7);
 		wet = .33 + slime*.34;

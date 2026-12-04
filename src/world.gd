@@ -17,108 +17,277 @@ var palette = [
 	[Color("#332b35"),Color("#564651"),Color("#443844")],
 	[Color("#2c343b"),Color("#43505a"),Color("#202831")]
 ]
-func textured(color: Color, frequency: float, strength: float) -> StandardMaterial3D:
-	var noise = FastNoiseLite.new()
-	noise.frequency = frequency
-	noise.fractal_octaves = 4
-	var ramp = Gradient.new()
-	ramp.colors = PackedColorArray([color.darkened(strength),color.lightened(strength*.38)])
-	var tex = NoiseTexture2D.new()
-	tex.width = 256
-	tex.height = 256
-	tex.seamless = true
-	tex.noise = noise
-	tex.color_ramp = ramp
-	var mat = StandardMaterial3D.new()
-	mat.albedo_texture = tex
-	mat.uv1_scale = Vector3(12,34,1)
-	mat.roughness = .92
-	return mat
+const Layout = preload("res://src/map_layout.gd")
+const TILE = 2.0
+const ROOM_SPACING = 12
+var cells: Dictionary = {}
+var rooms: Array = []
+var room_links: Array = []
+var objective_rooms: Array = []
+var optional_rooms: Array = []
+var start_pos: Vector3
+var exit_pos: Vector3
+var astar = AStarGrid2D.new()
+var path_cache: Dictionary = {}
+var map_bounds = Rect2i()
+var beacon_target: Vector3
+var route_tick = 0.0
+
+func cell_world(c: Vector2i) -> Vector3:
+	return Vector3(c.x*TILE,0,c.y*TILE)
+
+func world_cell(p: Vector3) -> Vector2i:
+	return Vector2i(roundi(p.x/TILE),roundi(p.z/TILE))
+
+func room_at(p: Vector3) -> int:
+	return int(cells.get(world_cell(p),-1))
+
+func room_name(id: int) -> String:
+	return str(rooms[id].name) if id>=0 and id<rooms.size() else "Ligação entre setores"
+
+func room_position(id: int) -> Vector3:
+	return cell_world(rooms[id].cell)
 
 func center(z: float) -> float:
-	if stage == 2:
-		return sin(z*.042)*4.2
-	return sin(-z*.053)*4.0 + sin(z*.12)*1.55
+	# Kept for compatibility with earlier test scripts.
+	if absf(z-end_z)<12.0:return exit_pos.x
+	return start_pos.x
 
-func build(which: int, menu: bool = false) -> void:
-	stage = which
-	rng.seed = 7638 + which*690
-	end_z = -111.0 if which == 0 else (-122.0 if which == 1 else -116.0)
-	landmarks = [Vector3(center(-17),0,-17),Vector3(center(-43),0,-43),Vector3(center(-70),0,-70),Vector3(center(end_z+6),0,end_z+6)]
-	var ground = PlaneMesh.new()
-	ground.size = Vector2(52,145)
-	M.shape(self,ground,Vector3(0,-.025,-55),V.ground_material(stage))
-	if menu:
-		end_z = -30.0
-	var dark = M.mat(palette[stage][2].lightened(.06),.07,0,.87)
-	var rock = M.mat(palette[stage][1].lightened(.12),.06,0,.84)
-	for iz in range(0,67 if not menu else 15):
-		var z = 12.0 - iz*2.0
-		var cx = center(z)
-		if stage == 2:
-			ship_segment(cx,z,iz)
-		elif stage == 0:
-			if iz % 2 == 0:
-				for side in [-1,1]:
-					tree(Vector3(cx+side*rng.randf_range(7.3,10.7),0,z+rng.randf_range(-.8,.8)),rng.randf_range(.8,1.45))
-					tree(Vector3(cx+side*rng.randf_range(12,18.5),0,z+rng.randf_range(-1,1)),rng.randf_range(1.2,1.7))
-			if iz%3 == 0:
-				stone(Vector3(cx+rng.randf_range(-5.6,5.6),0,z),rng.randf_range(.23,.64),rock,false)
-			for side in [-1,1]:
-				var f = Vector3(cx+side*rng.randf_range(4.5,8),0,z+rng.randf_range(-1,1))
-				bush(f,rng.randf_range(.33,.65))
-			if iz%2==0:
-				for side in [-1,1]:
-					fern(Vector3(cx+side*rng.randf_range(5.2,7.4),0,z+rng.randf_range(-.8,.8)),rng.randf_range(.58,1.05))
-			if iz%4==0:
-				for side in [-1,1]:
-					var p=Vector3(cx+side*rng.randf_range(3.8,5.6),0,z)
-					stone(p,rng.randf_range(.15,.31),rock,false)
-					stone(p+Vector3(side*.55,0,.45),rng.randf_range(.12,.23),dark,false)
-			if iz%13==0 and iz>0:
-				lamp(Vector3(cx+5.3,.75,z),Color("#76d8ce"),6.0)
-		else:
-			var room_widen = clampf((end_z+23-z)*.85,0,13)
-			for side in [-1,1]:
-				stone(Vector3(cx+side*(rng.randf_range(7.0,9.9)+room_widen),0,z),rng.randf_range(1.3,2.6),rock,true)
-				stone(Vector3(cx+side*(rng.randf_range(11,15.8)+room_widen),0,z),rng.randf_range(2.2,3.7),dark,true)
-			if iz%3 == 0 and z > end_z+18:
-				stone(Vector3(cx+rng.randf_range(-5,5),0,z),rng.randf_range(.3,.7),rock,false)
-			if iz%5 == 0:
-				eggs(Vector3(cx+(-1 if iz%2 == 0 else 1)*4.1,0,z))
-			if iz%4==0:
-				for side in [-1,1]:
-					var spot=Vector3(cx+side*(6.6+room_widen),0,z)
-					crystals(spot)
-					stone(spot+Vector3(side*1.2,0,-.8),rng.randf_range(.8,1.7),dark,false)
-			if iz%7==0 and z>end_z+18:
-				lamp(Vector3(cx-5.7,.75,z),Color("#dcb278"),7.0)
-		if iz%10 == 0 and not menu and iz>3:
-			supply(Vector3(cx+(-3.5 if iz%20 == 0 else 3.5),0,z))
-	if not menu:
-		if stage == 0:
-			outpost(Vector3(center(end_z),0,end_z-2))
-			outpost(Vector3(center(13),0,15),true)
-		elif stage == 1:
-			queen_arena()
-		else:
-			android_chamber()
-		for l in landmarks:
-			M.tube(self,l+Vector3(0,.025,0),.32,.32,.04,M.mat(Color("#72bfba"),.4,.8),12)
-		beacon = Node3D.new()
-		add_child(beacon)
-		var ring = TorusMesh.new()
-		ring.inner_radius = .9
-		ring.outer_radius = 1.03
-		M.shape(beacon,ring,Vector3(0,.065,0),M.mat(Color("#8be7d5"),0,1.0))
-		M.box(beacon,Vector3(0,1.5,0),Vector3(.075,3,.075),M.mat(Color("#8be7d5"),0,1.0))
-		goal = beacon
+func carve_room(spec: Array,id: int) -> void:
+	var c: Vector2i=spec[0]*ROOM_SPACING
+	var size: Vector2i=spec[1]
+	var rect=Rect2i(c-Vector2i(size.x/2,size.y/2),size)
+	rooms.append({"id":id,"cell":c,"rect":rect,"name":spec[2],"log":spec[3]})
+	for x in range(rect.position.x,rect.end.x):
+		for y in range(rect.position.y,rect.end.y):
+			cells[Vector2i(x,y)]=id
+
+func carve_corridor(a: int,b: int) -> void:
+	var p: Vector2i=rooms[a].cell
+	var q: Vector2i=rooms[b].cell
+	var d=Vector2i(signi(q.x-p.x),signi(q.y-p.y))
+	var side=Vector2i(-d.y,d.x)
+	for i in range(p.distance_to(q)+1):
+		for width in range(-1,2):
+			var c=p+d*i+side*width
+			if not cells.has(c):cells[c]=-1
+
+func make_grid() -> void:
+	var low=Vector2i(10000,10000)
+	var high=Vector2i(-10000,-10000)
+	for c in cells:
+		low=low.min(c);high=high.max(c)
+	map_bounds=Rect2i(low,high-low+Vector2i.ONE)
+	astar.region=map_bounds
+	astar.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	astar.update()
+	for x in range(low.x,high.x+1):
+		for y in range(low.y,high.y+1):
+			var c=Vector2i(x,y)
+			if not cells.has(c):astar.set_point_solid(c,true)
+
+func is_open(p: Vector3,radius: float=.0) -> bool:
+	if not cells.has(world_cell(p)):return false
+	if radius<=0:return true
+	for k in range(8):
+		var angle=k*TAU/8
+		if not cells.has(world_cell(p+Vector3(cos(angle)*radius,0,sin(angle)*radius))):return false
+	return true
+
+func nearest_open(p: Vector3,radius: float=.35) -> Vector3:
+	if is_open(p,radius):return p
+	var from=world_cell(p)
+	# Most corrections are on a doorway edge. Search nearby first, not the entire map.
+	for ring in range(0,6):
+		var best_local=INF
+		var found=Vector3.ZERO
+		for dx in range(-ring,ring+1):
+			for dz in range(-ring,ring+1):
+				if maxi(absi(dx),absi(dz))!=ring:continue
+				var c=from+Vector2i(dx,dz)
+				if not cells.has(c):continue
+				var pos=cell_world(c)
+				var dist=p.distance_squared_to(pos)
+				if dist<best_local and is_open(pos,radius):best_local=dist;found=pos
+		if best_local<INF:return found
+	# Old checkpoints or malformed positions may be well outside the new map.
+	var nearest=start_pos
+	var best=INF
+	for c in cells:
+		var pos=cell_world(c)
+		var dist=p.distance_squared_to(pos)
+		if dist<best and is_open(pos,radius):best=dist;nearest=pos
+	return nearest
+
+func line_clear(a: Vector3,b: Vector3,radius: float=.25) -> bool:
+	var dist=a.distance_to(b)
+	var steps=maxi(1,ceili(dist/.9))
+	for i in range(steps+1):
+		if not is_open(a.lerp(b,float(i)/steps),radius):return false
+	return true
+
+func shot_limit(origin: Vector3,direction: Vector3,reach: float) -> float:
+	var probe=Vector3(origin.x,0,origin.z)
+	for i in range(ceili(reach/.42)+1):
+		var dist=minf(float(i)*.42,reach)
+		if not is_open(probe+direction*dist):return maxf(.04,dist-.35)
+	return reach
+
+func route(from: Vector3,to: Vector3) -> Array:
+	var a=world_cell(nearest_open(from))
+	var b=world_cell(nearest_open(to))
+	if not cells.has(a) or not cells.has(b):return []
+	var key=Vector4i(a.x,a.y,b.x,b.y)
+	if not path_cache.has(key):
+		if path_cache.size()>2400:path_cache.clear()
+		path_cache[key]=Array(astar.get_id_path(a,b))
+	return path_cache[key]
+
+func navigate(from: Vector3,destination: Vector3,radius: float=.35) -> Vector3:
+	var to=nearest_open(destination,radius)
+	if line_clear(from,to,radius):return to
+	var path=route(from,to)
+	if path.size()<2:return to
+	# Follow the furthest visible grid point, including turns through doorways.
+	var next=cell_world(path[1])
+	for i in range(2,mini(path.size(),6)):
+		var p=cell_world(path[i])
+		if line_clear(from,p,radius):next=p
+		else:break
+	return next
+
+func build(which: int, _menu: bool = false) -> void:
+	stage=which
+	rng.seed=7638+which*690
+	var design=Layout.DATA[stage]
+	room_links=design.links
+	objective_rooms=design.objectives
+	optional_rooms=design.optional
+	for i in design.rooms.size():carve_room(design.rooms[i],i)
+	for link in room_links:carve_corridor(link[0],link[1])
+	make_grid()
+	start_pos=room_position(0)
+	exit_pos=room_position(int(design.exit))
+	end_z=exit_pos.z
+	for id in objective_rooms:landmarks.append(room_position(id))
+	landmarks[3]=exit_pos+Vector3(0,0,5.0)
+	var bg=PlaneMesh.new()
+	bg.size=Vector2(map_bounds.size)*TILE+Vector2(40,40)
+	var bgpos=cell_world(map_bounds.position+map_bounds.size/2)
+	bgpos.y=-.18
+	M.shape(self,bg,bgpos,M.mat([Color("#1b2c25"),Color("#201c25"),Color("#101820")][stage],0,0,.99))
+	var floor_tile=PlaneMesh.new()
+	floor_tile.size=Vector2(TILE+.003,TILE+.003)
+	var floor_mat=V.ground_material(stage)
+	floor_mat.set_shader_parameter("room_layout",true)
+	for c in cells:
+		var pos=cell_world(c);pos.y=-.025
+		M.shape(self,floor_tile,pos,floor_mat)
+	var sides=[Vector2i(0,-1),Vector2i(1,0),Vector2i(0,1),Vector2i(-1,0)]
+	for c in cells:
+		for side in sides:
+			if not cells.has(c+side): boundary(c,side)
+	for r in rooms:
+		decorate_room(r)
+		if int(r.id) in optional_rooms:
+			supply(room_position(r.id)+Vector3(0,0,2.4))
+	for id in objective_rooms:
+		var p=room_position(id)
+		if id!=objective_rooms[-1]:supply(p+Vector3(3.5,0,3.3))
+	if stage==0:
+		outpost(exit_pos+Vector3(0,0,-5))
+		outpost(start_pos+Vector3(0,0,5),true)
+	elif stage==1:queen_arena()
+	else:android_chamber()
 	var excluded: Array=[]
-	for item in resupplies:excluded.append(item.node)
-	if is_instance_valid(beacon):excluded.append(beacon)
+	for s in resupplies:excluded.append(s.node)
 	V.batch_static(self,excluded)
-	if stage == 0:
-		add_rain()
+	beacon=Node3D.new()
+	add_child(beacon)
+	var ring=TorusMesh.new()
+	ring.inner_radius=.9;ring.outer_radius=1.05
+	M.shape(beacon,ring,Vector3(0,.065,0),M.mat(Color("#8be7d5"),0,1.0))
+	M.box(beacon,Vector3(0,1.0,0),Vector3(.055,2,.055),M.mat(Color("#8be7d5"),0,1.0))
+	goal=beacon
+	if stage==0:add_rain()
+
+func boundary(c: Vector2i,side: Vector2i) -> void:
+	var edge=cell_world(c)+Vector3(side.x,0,side.y)*(TILE*.5)
+	var cross=Vector3(-side.y,0,side.x)
+	var hash_value=posmod(c.x*19+c.y*31+side.x*7+side.y*3,7)
+	if stage==2:
+		var wall=M.mat(Color("#465c69"),.4,0,.58)
+		var trim=M.mat(Color("#a5b0ae"),.4,0,.43)
+		var dark=M.mat(Color("#202b33"),.35)
+		var dim=Vector3(.44,2.1,TILE+.03) if side.x!=0 else Vector3(TILE+.03,2.1,.44)
+		M.box(self,edge+Vector3(0,1.05,0),dim,wall)
+		M.box(self,edge+Vector3(0,2.10,0),Vector3(dim.x+.12,.16,dim.z+.12),trim)
+		M.box(self,edge-Vector3(side.x,0,side.y)*.25+Vector3(0,.18,0),Vector3(dim.x+.09,.32,dim.z+.03),dark)
+		if hash_value%3==0:
+			var n=M.box(self,edge+Vector3(0,1.15,0),Vector3(.55,1.1,.24) if side.x!=0 else Vector3(.24,1.1,.55),dark)
+			M.box(self,edge-Vector3(side.x,0,side.y)*.27+Vector3(0,1.77,0),Vector3(.045,.07,.6) if side.x!=0 else Vector3(.6,.07,.045),M.mat(Color("#86b7bd"),.1,.65))
+		if hash_value==0:
+			M.limb(self,edge-cross*.88+Vector3(0,.36,0),edge+cross*.88+Vector3(0,.36,0),.07,trim)
+	elif stage==0:
+		var p=edge+Vector3(side.x,0,side.y)*1.05
+		var rock=M.mat(Color("#46564a"),.03,0,.93)
+		if hash_value%3==0:
+			tree(p,rng.randf_range(.76,1.17))
+		elif hash_value%3==1:
+			bush(p,rng.randf_range(.75,1.18));fern(edge+Vector3(side.x,0,side.y)*.40,.78)
+		else:
+			stone(p,rng.randf_range(.60,1.05),rock,false)
+		M.box(self,edge+Vector3(side.x,0,side.y)*.30+Vector3(0,-.06,0),Vector3(1.05,.20,TILE+.10) if side.x!=0 else Vector3(TILE+.10,.20,1.05),M.mat(Color("#283c30")))
+	else:
+		var p=edge+Vector3(side.x,0,side.y)*.92
+		var rock=M.mat(Color("#584953"),.08,0,.9)
+		stone(p,rng.randf_range(1.1,1.65),rock,true)
+		if hash_value%2==0:
+			stone(p+Vector3(side.x,0,side.y)*1.6,rng.randf_range(1.4,2.1),M.mat(Color("#3d323e"),.05),false)
+		if hash_value==0:crystals(edge+Vector3(side.x,0,side.y)*.10)
+
+func decorate_room(r: Dictionary) -> void:
+	var p=room_position(int(r.id))
+	var size: Vector2i=r.rect.size
+	var dx=size.x*TILE*.5-2.0
+	var dz=size.y*TILE*.5-2.0
+	var accent=[Color("#83d2b8"),Color("#d4a576"),Color("#8bcaca")][stage]
+	for side in [-1,1]:
+		var corner=p+Vector3(side*dx*.76,0,dz*.65)
+		lamp(corner+Vector3(0,.7,0),accent,7.5)
+		if stage==0:
+			fern(corner+Vector3(0,0,-1.5),.9)
+			bush(corner+Vector3(-side*1.3,0,.5),.85)
+			stone(p+Vector3(side*dx*.72,0,-dz*.64),.58,M.mat(Color("#536756")),false)
+		elif stage==1:
+			crystals(corner+Vector3(0,0,-1.3))
+			if int(r.id)!=0:eggs(p+Vector3(side*dx*.66,0,-dz*.65))
+		else:
+			var equipment=p+Vector3(side*dx*.70,0,-dz*.68)
+			M.box(self,equipment+Vector3(0,.58,0),Vector3(2.4,1.16,1.4),M.mat(Color("#40515d"),.45))
+			M.box(self,equipment+Vector3(0,1.22,0),Vector3(2.55,.15,1.55),M.mat(Color("#94a6aa"),.4))
+			for j in range(3):
+				M.box(self,equipment+Vector3(-.6+j*.6,.98,.73),Vector3(.31,.20,.045),M.mat(accent,.15,.5))
+			if int(r.id)>0 and (int(r.id)+side)%3==0:eggs(corner+Vector3(-side*1.3,0,-1.4))
+	if stage==2:
+		# Floor legends and lane marks orient the player in cutaway rooms.
+		for side in [-1,1]:
+			M.box(self,p+Vector3(side*dx*.82,.017,0),Vector3(.08,.035,dz*1.3),M.mat(Color("#b89957"),.25,.1))
+		var lab=Label3D.new()
+		lab.text="%02d  /  "%int(r.id+1)+str(r.name).to_upper()
+		lab.font_size=32;lab.pixel_size=.026
+		lab.rotation.x=-PI/2
+		lab.position=p+Vector3(0,.048,-dz*.70)
+		lab.modulate=Color("#9fb9bc")
+		add_child(lab)
+	if int(r.id) in optional_rooms:
+		var terminal=p+Vector3(2.5,0,-2.3)
+		M.box(self,terminal+Vector3(0,.45,0),Vector3(.9,.9,.85),M.mat(Color("#455c63"),.35))
+		M.box(self,terminal+Vector3(0,.94,0),Vector3(.65,.06,.60),M.mat(accent,0,1.0))
+		var mark=TorusMesh.new()
+		mark.inner_radius=.64;mark.outer_radius=.76
+		M.shape(self,mark,terminal+Vector3(0,.025,0),M.mat(accent,0,.75))
+		r["terminal"]=terminal
 
 func stone(at: Vector3, size: float, material: Material, solid: bool) -> void:
 	var n = V.crag(self,at+Vector3(0,size*.48,0),Vector3(size,size*.88,size*.82),material,rng.randi_range(0,8))
@@ -245,64 +414,15 @@ func outpost(at: Vector3, camp: bool = false) -> void:
 	label.modulate = Color("#d5f6ef")
 	add_child(label)
 
-func ship_segment(cx: float,z: float,i: int) -> void:
-	var steel = M.mat(Color("#4b626e"),.40,0,.58)
-	var edge = M.mat(Color("#94a1a4"),.38,0,.44)
-	var black = M.mat(Color("#202a2f"),.28,0,.65)
-	for side in [-1,1]:
-		var wall_x = cx+side*7.4
-		M.box(self,Vector3(wall_x,1.1,z),Vector3(.58,2.2,2.22),steel)
-		M.box(self,Vector3(wall_x,2.28,z),Vector3(.75,.18,2.26),edge)
-		M.box(self,Vector3(wall_x-side*.36,.18,z),Vector3(.18,.27,2.16),black)
-		M.box(self,Vector3(wall_x-side*.33,1.89,z),Vector3(.12,.11,2.15),black)
-		M.box(self,Vector3(wall_x-side*.36,2.07,z),Vector3(.09,.065,1.64),M.mat(Color("#7cbbbd"),.15,.25))
-		var pipe=M.tube(self,Vector3(wall_x-side*.74,.39,z),.085,.085,2.19,edge,8)
-		pipe.rotation.x=PI/2
-		if i%4==0:
-			for j in range(3):
-				M.box(self,Vector3(wall_x-side*.41,.83+j*.21,z),Vector3(.09,.072,.97),black)
-			M.box(self,Vector3(wall_x-side*.45,1.46,z+.43),Vector3(.1,.12,.19),M.mat(Color("#da915b"),0,.9))
-		if i%8==1:
-			var cabinet=Vector3(wall_x-side*.96,.56,z)
-			M.box(self,cabinet,Vector3(.85,1.12,1.16),black)
-			M.box(self,cabinet+Vector3(-side*.44,.28,0),Vector3(.055,.32,.73),M.mat(Color("#6eb3c3"),.2,.66,.38))
-			for j in range(3):
-				M.box(self,cabinet+Vector3(-side*.45,-.03,j*.22-.22),Vector3(.063,.065,.12),edge)
-		if i%2 == 0:
-			M.box(self,Vector3(wall_x-side*.34,1.3,z),Vector3(.13,1.65,.54),black)
-		if i%7 == 0:
-			lamp(Vector3(wall_x-side*.5,1.1,z),Color("#c87056") if i%14==0 else Color("#7ca6b5"),6.0)
-		if i%9 == 0:
-			eggs(Vector3(cx+side*5.75,0,z+1))
-		if i%5 == 0:
-			M.box(self,Vector3(wall_x-side*1.5,.28,z),Vector3(1.3,.55,1.25),black)
-			barriers.append([Vector3(wall_x-side*1.5,0,z),.66])
-	M.box(self,Vector3(cx,.014,z+.9),Vector3(12,.027,.035),black)
-	for side in [-1,1]:
-		M.box(self,Vector3(cx+side*4.8,.026,z),Vector3(.065,.05,1.8),M.mat(Color("#ad8559"),.25,.08))
-	if i%11 == 0:
-		for side in [-1,1]:
-			M.box(self,Vector3(cx+side*4.6,1.3,z),Vector3(.35,2.65,.48),edge)
-		M.box(self,Vector3(cx,2.72,z),Vector3(9.4,.42,.48),steel)
-		M.box(self,Vector3(cx,2.94,z),Vector3(3.4,.04,.19),M.mat(Color("#9bd4d1"),.2,.9))
-		for side in [-1,1]:
-			M.box(self,Vector3(cx+side*3.9,2.94,z),Vector3(.55,.055,.23),M.mat(Color("#e8a65e"),.1,.65))
-	if i%6==2:
-		for side in [-1,1]:
-			var debris=Vector3(cx+side*rng.randf_range(4.2,5.7),.06,z)
-			for k in range(3):
-				var n=M.box(self,debris+Vector3(k*.28,0,sin(k)*.3),Vector3(.4,.11,.25),edge if k%2==0 else black)
-				n.rotation.y=rng.randf_range(0,TAU)
-
 func queen_arena() -> void:
-	var p = Vector3(center(end_z),0,end_z)
+	var p = exit_pos
 	for i in range(9):
 		var a = i*TAU/9
-		eggs(p+Vector3(cos(a)*13.2,0,sin(a)*7.3))
+		eggs(p+Vector3(cos(a)*10.0,0,sin(a)*9.0))
 	lamp(p+Vector3(0,1,-4),Color("#dd854c"),12)
 
 func android_chamber() -> void:
-	var p = Vector3(center(end_z),0,end_z)
+	var p = exit_pos
 	M.box(self,p+Vector3(0,.38,0),Vector3(2.8,.76,3.4),M.mat(Color("#66727e"),.50))
 	var android = M.soldier({"suit":2,"color":3,"helmet":1,"weapon":3},true)
 	android.position = p+Vector3(0,.76,1.0)
@@ -332,26 +452,31 @@ func add_rain() -> void:
 	add_child(rain)
 
 func move_pos(old: Vector3, desired: Vector3, radius: float=.35) -> Vector3:
-	var p = desired
-	p.y = old.y
-	p.z = clampf(p.z,end_z-2,12.0)
-	var c = center(p.z)
-	var margin = 7.7 if stage != 2 else 6.65
-	if stage==1:margin+=clampf((end_z+23-p.z)*.85,0,13)
-	p.x = clampf(p.x,c-margin+radius,c+margin-radius)
-	for b in barriers:
-		var d = Vector2(p.x-b[0].x,p.z-b[0].z)
-		var rr = float(b[1])+radius
-		if d.length_squared() < rr*rr:
-			if d.length_squared() < .0001: d = Vector2.RIGHT
-			d = d.normalized()*rr
-			p.x = b[0].x+d.x
-			p.z = b[0].z+d.y
+	var p=old
+	p.y=0
+	if not is_open(p,radius):p=nearest_open(p,radius)
+	var target=Vector3(desired.x,0,desired.z)
+	if p.distance_to(target)<.001:return p
+	# Small substeps prevent tunneling when a frame stalls.
+	var steps=maxi(1,ceili(p.distance_to(target)/.40))
+	var offset=(target-p)/steps
+	for i in range(steps):
+		var candidate=p+offset
+		if is_open(candidate,radius):
+			p=candidate
+		else:
+			var px=p+Vector3(offset.x,0,0)
+			var pz=p+Vector3(0,0,offset.z)
+			if is_open(px,radius):p=px
+			if is_open(pz,radius):p.z=pz.z
 	return p
 
 func tick(player: Vector3, target: Vector3, delta: float) -> void:
+	route_tick-=delta
 	if is_instance_valid(beacon):
-		beacon.position = target
-		beacon.rotation.y += delta*.8
-	if is_instance_valid(rain):
-		rain.position = player+Vector3(0,10,-2)
+		if route_tick<=0:
+			route_tick=.22
+			beacon_target=navigate(player,target,.4)
+		beacon.position=beacon_target
+		beacon.rotation.y+=delta*.8
+	if is_instance_valid(rain):rain.position=player+Vector3(0,10,-2)

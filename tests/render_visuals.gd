@@ -27,5 +27,11 @@ func run() -> void:
 	game.track_camera(game.actor.position,1,true)
 	game.spawn_wave()
 	await capture("Eryndor-Rainha.png")
+	game.show_map()
+	await capture("Eryndor-Mapa-Tatico.png")
+	game.show_interlude(1)
+	game.cut_index=3
+	game.show_cut_page()
+	await capture("Eryndor-Historia.png")
 	print("ERYNDOR_VISUALS_DONE")
 	quit()

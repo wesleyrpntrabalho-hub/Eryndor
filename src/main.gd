@@ -4,7 +4,9 @@ const W = preload("res://src/world.gd")
 const Touch = preload("res://src/touch_overlay.gd")
 const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
-const VERSION = "0.3.0"
+const MapView = preload("res://src/map_view.gd")
+const Story = preload("res://src/story.gd")
+const VERSION = "0.4.0"
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
 const ROLES = ["Força de Exploração e Combate","Suporte tático","Comandante","Engenharia","Medicina e biologia","Piloto e navegador","Logística e comunicações","Cronista","Registro e apoio"]
 const TITLES = ["KARETH · A TEMPESTADE","VELDRAN · O NINHO","A NAVE ABANDONADA"]
@@ -63,6 +65,13 @@ var charges: Array = []
 var blast_timer: float = 0.0
 var charge_nodes: Array = []
 var checkpoint: Dictionary = {}
+var visited_rooms: Array = []
+var recorded_rooms: Array = []
+var cleared_optional: Array = []
+var side_active=false
+var side_room=-1
+var last_room = -2
+var map_panel: Panel
 var aiming_light: SpotLight3D
 var aim_laser: MeshInstance3D
 var canvas: CanvasLayer
@@ -116,7 +125,7 @@ func default_profile() -> Dictionary:
 		people.append({"suit": 0 if i<3 else 2,"color": i%M.COLORS.size(),"helmet":0 if i<3 else 2,"weapon":i%M.WEAPONS.size()})
 	people[0] = {"suit":0,"color":1,"helmet":0,"weapon":0}
 	people[1] = {"suit":1,"color":2,"helmet":1,"weapon":0}
-	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true}
+	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true,"journal":{}}
 func load_profile() -> void:
 	profile = default_profile()
 	if FileAccess.file_exists("user://profile.json"):
@@ -132,6 +141,7 @@ func load_profile() -> void:
 			break
 		for pair in [["suit",4],["color",6],["helmet",3],["weapon",4]]:
 			ch[pair[0]] = clampi(int(ch.get(pair[0],0)),0,pair[1]-1)
+	if not profile.journal is Dictionary:profile.journal={}
 	unlocked = clampi(int(profile.get("unlocked",0)),0,2)
 func save_profile() -> void:
 	profile.unlocked = unlocked
@@ -189,17 +199,20 @@ func setup_light(which: int, showcase: bool = false) -> void:
 	scene_world.add_child(sun)
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 23.0
+	camera.size = 32.5
 	camera.near = .1
 	camera.far = 130
 	scene_world.add_child(camera)
 	camera.current = true
 func track_camera(target: Vector3, delta: float, instant: bool = false) -> void:
-	var target_point = target+Vector3(0,0,-3.9)
-	var pos = target_point+Vector3(0,18,14)
-	camera.position = pos if instant else camera.position.lerp(pos,minf(delta*7,1))
-	if mode=="play":camera.size=lerpf(camera.size,39.0 if active_stage==1 and stage_progress>=3 else 23.0,minf(delta*3,1))
-	camera.look_at(camera.position-Vector3(0,18,14),Vector3.UP)
+	# Broad, elevated view centered on the player rather than pointed down a corridor.
+	var focus = target+Vector3(0,0,-1.2)
+	var offset=Vector3(0,31,13)
+	var pos=focus+offset
+	camera.position=pos if instant else camera.position.lerp(pos,minf(delta*8,1))
+	var zoom=40.0 if active_stage==1 and stage_progress>=3 else 32.5
+	camera.size=zoom if instant else lerpf(camera.size,zoom,minf(delta*4,1))
+	camera.look_at(camera.position-offset,Vector3.UP)
 
 func text_label(parent: Control, value: String, size: int = 20, color: Color = Color("#dce9e9"), align: int = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var l = Label.new()
@@ -314,9 +327,9 @@ func show_menu() -> void:
 	var actions=layout(ui,.055,.63,.945,1,Vector4(0,0,0,-18))
 	var cp=profile.get("checkpoint",{})
 	if cp is Dictionary and not cp.is_empty():
-		button(actions,"CONTINUAR CAMPANHA",func(): start_stage(int(cp.get("stage",0)),true),true)
+		button(actions,"CONTINUAR CAMPANHA",func(): continue_campaign(),true)
 	else:
-		button(actions,"INICIAR CAMPANHA",func(): start_stage(0),true)
+		button(actions,"INICIAR CAMPANHA",func(): show_interlude(0),true)
 	button(actions,"ARSENAL & PERSONALIZAÇÃO",show_wardrobe)
 	button(actions,"CAPÍTULOS",show_chapters)
 	button(actions,"ARQUIVO DO UNIVERSO",show_codex)
@@ -331,7 +344,7 @@ func show_chapters() -> void:
 	text_label(v,"CAPÍTULOS DE ERYNDOR",15,Color("#75c5bf"))
 	for i in range(3):
 		var idx=i
-		var b=button(v,"%02d   %s" % [i+1,TITLES[i]],func(): start_stage(idx),i<=unlocked,71)
+		var b=button(v,"%02d   %s" % [i+1,TITLES[i]],func(): show_interlude(idx),i<=unlocked,71)
 		b.disabled=i>unlocked
 		text_label(v,TEASERS[i] if i<=unlocked else "Conclua o capítulo anterior.",17,Color("#a9bac0"))
 	button(v,"VOLTAR",show_menu)
@@ -404,6 +417,12 @@ func show_codex() -> void:
 		if i>1 and tier<1: continue
 		text_label(list,CREW[i].to_upper(),19,Color("#8ed9d0"))
 		text_label(list,ROLES[i],17)
+	if not profile.journal.is_empty():
+		text_label(list,"REGISTROS DE EXPLORAÇÃO",23,Color("#e6c17f"))
+		for record in profile.journal.values():
+			if record is Dictionary:
+				text_label(list,str(record.get("title","Registro")).to_upper(),18,Color("#8ed9d0"))
+				text_label(list,str(record.get("text","")),17)
 	button(v,"VOLTAR",show_menu)
 func show_settings() -> void:
 	mode="settings"
@@ -486,6 +505,7 @@ func init_hud() -> void:
 	text_label(lead,"DARIAN   •   INTEGRIDADE",12,Color("#8eafb4"))
 	hp_bar=bar(lead,Color("#69b99c"),100,10)
 	armor_bar=bar(lead,Color("#6e9dce"),max_shield,7)
+	button(row,"MAPA",show_map,false,44).add_theme_font_size_override("font_size",14)
 	button(row,"Ⅱ",pause_game,false,44)
 	objective=text_label(v,"",17,Color("#c7dfd7"))
 	status=text_label(v,"",13,Color("#dbb876"))
@@ -536,12 +556,13 @@ func start_stage(which: int, restore: bool = false) -> void:
 	selector.inner_radius=.64;selector.outer_radius=.69;selector.rings=24;selector.ring_segments=8
 	var player_ring=M.shape(actor,selector,Vector3(0,.055,0),M.mat(Color("#7cc9ce"),0,.45))
 	player_ring.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	actor.position=Vector3(world.center(5),0,5)
+	actor.position=world.start_pos
 	scene_world.add_child(actor)
 	max_shield=[70.,100.,85.,60.][int(actor_cfg.suit)]
 	hp=100;shield=max_shield;ammo=weapon.mag;reserve=weapon.reserve
 	reload_time=0;fire_cd=0;melee_cd=0;elapsed=0;flash_time=0;hits=0
 	stage_progress=0;wave_active=false;squad_hp=100;queen_injured=false;blast_timer=0;charges=[]
+	visited_rooms=[0];recorded_rooms=[];cleared_optional=[];side_active=false;side_room=-1;last_room=-2
 	aim=Vector3(0,0,-1);mouse_fire=false
 	aiming_light=SpotLight3D.new()
 	aiming_light.spot_range=17
@@ -556,16 +577,32 @@ func start_stage(which: int, restore: bool = false) -> void:
 		var id=roster[i]
 		var n=M.soldier(profile.characters[id],id>=3)
 		V.contact(n,.68)
-		n.position=actor.position+Vector3((i%2*2-1)*1.4,0,2.0+i*.36)
+		n.position=world.nearest_open(actor.position+Vector3((i%2*2-1)*1.4,0,2.0+i*.36))
 		scene_world.add_child(n)
 		team.append({"node":n,"id":id,"cd":0.0,"injured":false})
 	if restore:
 		var cp=profile.get("checkpoint",{})
 		if cp is Dictionary and int(cp.get("stage",-1))==active_stage:
-			stage_progress=clampi(int(cp.get("progress",0)),0,3)
-			var z=clampf(float(cp.get("z",5)),world.end_z+9,5)
-			actor.position=Vector3(world.center(z),0,z)
-			for i in team.size(): team[i].node.position=actor.position+Vector3((i%2*2-1)*1.3,0,1.9+i*.3)
+			stage_progress=clampi(int(cp.get("progress",0)),0,4)
+			if int(cp.get("map_rev",0))==2:
+				var saved=Vector3(float(cp.get("x",world.start_pos.x)),0,float(cp.get("z",world.start_pos.z)))
+				actor.position=world.nearest_open(saved)
+				if cp.get("visited") is Array:visited_rooms=cp.visited.duplicate()
+				if cp.get("recorded") is Array:recorded_rooms=cp.recorded.duplicate()
+				if cp.get("cleared_optional") is Array:cleared_optional=cp.cleared_optional.duplicate()
+				var taken=cp.get("supplies",[])
+				if taken is Array:
+					for idx in taken:
+						if int(idx)>=0 and int(idx)<world.resupplies.size():
+							world.resupplies[int(idx)].taken=true
+							world.resupplies[int(idx)].node.queue_free()
+			else:
+				# Translate checkpoints from the old straight route to equivalent story sectors.
+				actor.position=world.start_pos if stage_progress==0 else world.landmarks[mini(stage_progress-1,3)]
+				for j in range(mini(stage_progress,4)):
+					if world.objective_rooms[j] not in visited_rooms:visited_rooms.append(world.objective_rooms[j])
+			for i in team.size():
+				team[i].node.position=world.nearest_open(actor.position+Vector3((i%2*2-1)*1.3,0,1.9+i*.3))
 			hp=100;shield=max_shield;reserve=maxi(int(cp.get("reserve",reserve)),weapon.mag*3)
 	init_hud()
 	mode="play"
@@ -574,12 +611,64 @@ func start_stage(which: int, restore: bool = false) -> void:
 	var begin=["COMUNICADOR · Alerta de tempestade de deterioração. Retornem à instalação imediatamente.","GALEN · A colônia Arken está ameaçada. Desçam até o ninho e eliminem a origem dos ataques.","TOREN · Sensores detectaram a estrutura. Não há sinal de socorro. Mantenham a formação."][active_stage]
 	hint.text=begin
 func save_checkpoint() -> void:
-	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"z":actor.position.z,"reserve":reserve}
+	if not is_instance_valid(actor) or not is_instance_valid(world):return
+	var used: Array=[]
+	for i in world.resupplies.size():
+		if world.resupplies[i].taken:used.append(i)
+	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":2,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used}
 	save_profile()
+
 func target_point() -> Vector3:
 	if stage_progress<world.landmarks.size():
 		return world.landmarks[stage_progress]
-	return Vector3(world.center(world.end_z),0,world.end_z)
+	return world.exit_pos
+
+func update_exploration() -> void:
+	var id=world.room_at(actor.position)
+	if id<0:return
+	if id!=last_room:
+		last_room=id
+		if id not in visited_rooms:
+			visited_rooms.append(id)
+			hint.text="SETOR DESCOBERTO  ·  "+world.room_name(id)
+			save_checkpoint()
+	var room=world.rooms[id]
+	var threats=[[3,6],[4,6],[4,7,9]][active_stage]
+	if not wave_active and not side_active and id in threats and id not in cleared_optional and actor.position.distance_to(world.room_position(id))<4.0:
+		side_active=true;side_room=id
+		var p=world.room_position(id)
+		for i in range(3 if active_stage!=2 else 4):
+			var angle=i*TAU/4+.4
+			spawn_enemy(0 if active_stage==0 else (1 if active_stage==1 else 4),p+Vector3(cos(angle)*5.0,0,sin(angle)*5.0))
+		hint.text="AMEAÇA SECUNDÁRIA  ·  "+world.room_name(id)
+	if id in world.optional_rooms and id not in recorded_rooms and room.has("terminal") and actor.position.distance_to(room.terminal)<2.0:
+		recorded_rooms.append(id)
+		profile.journal["%d:%d"%[active_stage,id]]={"title":room.name,"text":room.log}
+		hint.text="REGISTRO RECUPERADO  ·  "+str(room.name)+" — Consulte o Arquivo do Universo."
+		save_checkpoint()
+
+func show_map() -> void:
+	if mode!="play":return
+	mode="map"
+	touch.reset();mouse_fire=false
+	map_panel=panel(ui,.035,.055,.965,.945,Vector4.ZERO,.98)
+	map_panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	var header=layout(map_panel,.045,.030,.955,.18)
+	text_label(header,"MAPA TÁTICO",27,Color("#dfeee8"))
+	text_label(header,"%s  •  %d/%d setores visitados"%[TITLES[active_stage],visited_rooms.size(),world.rooms.size()],14)
+	var map=MapView.new()
+	map.anchor_left=.04;map.anchor_top=.18;map.anchor_right=.96;map.anchor_bottom=.73
+	map_panel.add_child(map)
+	map.configure(world,visited_rooms,actor.position,target_point())
+	var footer=layout(map_panel,.045,.745,.955,.98)
+	text_label(footer,"LOCAL: "+world.room_name(world.room_at(actor.position)),18,Color("#a2d8cf"))
+	text_label(footer,"DESTINO: "+world.room_name(world.room_at(target_point())),17,Color("#e1bc72"))
+	text_label(footer,"● Você    ◯ Objetivo    ? Área não visitada
+Linha turquesa: caminho recomendado",13,Color("#adc1c7"))
+	button(footer,"VOLTAR À MISSÃO",func():
+		mode="play";map_panel.queue_free()
+	,true,50)
+
 func objective_text() -> String:
 	var texts=[
 		["Escolte os pesquisadores pela floresta","Atravesse a mata e proteja o grupo","Rompa a última barreira de parasitas","Alcance o portão de Kareth"],
@@ -594,10 +683,11 @@ func update_hud() -> void:
 	hp_bar.value=hp;armor_bar.value=shield
 	squad_bar.value=squad_hp
 	ammo_label.text="%02d  /  %03d" %[ammo,reserve] if reload_time<=0 else "RECARREGANDO"
-	objective.text=objective_text()
+	objective.text="%d/4  ·  "%mini(stage_progress+1,4)+objective_text()
 	var remaining=int(actor.position.distance_to(target_point())) if is_instance_valid(actor) else 0
-	status.text="AMEAÇAS: %d  ·  EQUIPE: %d%%" %[enemies.size(),int(squad_hp)] if wave_active else "PONTO DE ROTA  ·  %d m  •  %d/4" %[remaining,mini(stage_progress+1,4)]
+	status.text="AMEAÇAS: %d · EQUIPE: %d%%"%[enemies.size(),int(squad_hp)] if wave_active or side_active else "%s · %d/%d setores"%[world.room_name(world.room_at(actor.position)),visited_rooms.size(),world.rooms.size()]
 	if active_stage==1:
+		boss_bar.get_parent().get_parent().hide()
 		for e in enemies:
 			if int(e.kind)==3:
 				boss_bar.get_parent().get_parent().show()
@@ -613,7 +703,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				touch.aim_id=event.index;touch.aim_origin=event.position
 				var d=event.position-camera.unproject_position(actor.position+Vector3(0,.7,0))
 				if d.length()>14:
-					aim=Vector3(d.x,0,d.y*1.22).normalized()
+					aim=Vector3(d.x,0,d.y*1.08).normalized()
 				fire_weapon()
 		else:
 			if event.index==touch.move_id:
@@ -627,7 +717,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.index==touch.aim_id:
 			touch.aim_vector=((event.position-touch.aim_origin)/59).limit_length(1)
 			var d=touch.aim_vector
-			if d.length()>.15: aim=Vector3(d.x,0,d.y*1.22).normalized()
+			if d.length()>.15: aim=Vector3(d.x,0,d.y*1.08).normalized()
 		touch.queue_redraw()
 	elif event is InputEventMouseMotion:
 		mouse_pos=event.position
@@ -641,6 +731,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_R:reload_weapon()
 		if event.keycode==KEY_SPACE:melee()
 		if event.keycode==KEY_ESCAPE:pause_game()
+		if event.keycode==KEY_M:show_map()
 func _process(delta: float) -> void:
 	if mode in ["menu","wardrobe","codex","settings"]:
 		if is_instance_valid(preview): preview.rotation.y+=delta*.30
@@ -689,6 +780,7 @@ func _process(delta: float) -> void:
 	aim_laser.visible=touch.aim_id>=0 or mouse_fire
 	track_camera(actor.position,delta)
 	world.tick(actor.position,target_point(),delta)
+	update_exploration()
 	update_team(delta)
 	update_enemies(delta)
 	update_effects(delta)
@@ -723,7 +815,7 @@ func fire_weapon() -> void:
 	muzzle_flash(actor.position+aim*1.15+Vector3(0,1.2,0))
 func shoot(origin: Vector3, dir: Vector3, reach: float, damage: float, ally: bool) -> void:
 	var chosen: Dictionary={}
-	var nearest=reach
+	var nearest=world.shot_limit(origin,dir,reach)
 	for e in enemies:
 		if not is_instance_valid(e.node) or e.hp<=0:continue
 		var offset=e.node.position-origin
@@ -761,7 +853,7 @@ func melee() -> void:
 	melee_cd=.88
 	play_sound("blade")
 	for e in enemies:
-		if e.hp>0 and actor.position.distance_to(e.node.position)<(3.6 if e.kind==3 else 2.35):
+		if e.hp>0 and actor.position.distance_to(e.node.position)<(3.6 if e.kind==3 else 2.35) and world.line_clear(actor.position,e.node.position,.1):
 			damage_enemy(e,46)
 	var mesh=TorusMesh.new()
 	mesh.inner_radius=1.4;mesh.outer_radius=1.62
@@ -800,7 +892,9 @@ func update_team(delta: float) -> void:
 		if t.injured:
 			n.rotation.z=PI/2
 			continue
-		var dst=actor.position+Vector3((i%2*2-1)*(1.6+.4*int(i/2)),0,2.4+i*.45)
+		var desired=actor.position+Vector3((i%2*2-1)*(1.6+.4*int(i/2)),0,2.4+i*.45)
+		if not world.line_clear(actor.position,desired,.35):desired=actor.position
+		var dst=world.navigate(n.position,desired,.35)
 		var diff=dst-n.position
 		diff.y=0
 		if diff.length()>.65:
@@ -810,11 +904,11 @@ func update_team(delta: float) -> void:
 			animate_walk(n,elapsed+i*.6,1)
 		else:animate_walk(n,elapsed,0)
 		t.cd=maxf(0,float(t.cd)-delta)
-		if t.id<=2 and t.cd<=0 and wave_active:
+		if t.id<=2 and t.cd<=0 and (wave_active or side_active):
 			var enemy:Dictionary={}
 			var dis=12.0
 			for e in enemies:
-				if e.hp>0 and n.position.distance_to(e.node.position)<dis:
+				if e.hp>0 and n.position.distance_to(e.node.position)<dis and world.line_clear(n.position,e.node.position,.1):
 					dis=n.position.distance_to(e.node.position);enemy=e
 			if not enemy.is_empty():
 				var dir=(enemy.node.position-n.position).normalized()
@@ -825,7 +919,7 @@ func update_team(delta: float) -> void:
 func spawn_enemy(kind: int,position_at: Vector3) -> void:
 	var n=M.alien(kind)
 	V.contact(n,.83 if kind!=3 else .88)
-	n.position=world.move_pos(position_at,position_at)
+	n.position=world.nearest_open(position_at,1.45 if kind==3 else .55)
 	scene_world.add_child(n)
 	var h=[38.,54.,105.,650.,78.][kind]
 	enemies.append({"node":n,"kind":kind,"hp":h,"max_hp":h,"cd":rng.randf_range(.5,1.2),"phase":rng.randf_range(0,TAU),"dead":false})
@@ -833,7 +927,7 @@ func spawn_wave() -> void:
 	wave_active=true
 	var point=target_point()
 	if active_stage==1 and stage_progress==3:
-		spawn_enemy(3,Vector3(world.center(world.end_z),0,world.end_z))
+		spawn_enemy(3,world.exit_pos)
 		for i in range(5): spawn_enemy(1,point+Vector3((i%2*2-1)*(3.3+i*.3),0,-3-i*.86))
 		hint.text="RAINHA · Mantenha distância das mandíbulas e das investidas."
 		return
@@ -842,7 +936,8 @@ func spawn_wave() -> void:
 	for i in range(count):
 		var a=i*TAU/maxi(count,1)
 		var r=4.5+float(i%3)*1.6
-		var p=point+Vector3(cos(a)*r,0,sin(a)*r-4)
+		var p=point+Vector3(cos(a)*r,0,sin(a)*r)
+		if world.room_at(p)!=world.objective_rooms[stage_progress]:p=point+Vector3(cos(a)*3.6,0,sin(a)*3.6)
 		var kind=0 if active_stage==0 else (1 if active_stage==1 and (i%3!=0 or stage_progress==0) else (2 if active_stage==1 else 4))
 		spawn_enemy(kind,p)
 	hint.text=["BREK · Parasitas à frente! Proteja os pesquisadores.","SENSOR · Movimento biológico no perímetro. Elimine as ameaças.","BREK · Organismos nos corredores. Mantenham o setor sob controle."][active_stage]
@@ -859,15 +954,19 @@ func update_enemies(delta: float) -> void:
 			var ally=team[int(e.phase*100)%team.size()]
 			if not ally.injured and ally.id>=3:
 				focus=ally.node.position;civilian=true
-		var diff=focus-n.position
+		var direct=focus-n.position
+		direct.y=0
+		var dist=direct.length()
+		var waypoint=world.navigate(n.position,focus,.55 if kind!=3 else 1.45)
+		var diff=waypoint-n.position
 		diff.y=0
-		var dist=diff.length()
 		var dir=diff.normalized()
 		var speed=[4.25,3.4,2.6,2.0,4.1][kind]
 		var reach=5.2 if kind==3 else 1.15
 		if kind==3 and sin(elapsed*1.5)>.72:speed=5.7
 		if dist>reach:
-			n.position=world.move_pos(n.position,n.position+dir*speed*delta,.55 if kind!=3 else 1.45)
+			var moved=world.move_pos(n.position,n.position+dir*minf(speed*delta,diff.length()),.55 if kind!=3 else 1.45)
+			if kind!=3 or world.room_at(moved)==world.objective_rooms[3]:n.position=moved
 		n.rotation.y=atan2(-dir.x,-dir.z)
 		var body=n.get_node_or_null("Body")
 		if kind==0:
@@ -877,7 +976,7 @@ func update_enemies(delta: float) -> void:
 				if wing:wing.rotation.z=sin(elapsed*25)*(1 if name=="WingL" else -1)*.62
 		else:body.position.y=sin(elapsed*10+e.phase)*.06
 		e.cd=maxf(0,float(e.cd)-delta)
-		if dist<reach+.35 and e.cd<=0:
+		if dist<reach+.35 and e.cd<=0 and world.line_clear(n.position,focus,.1):
 			var damage=[8,10,17,33,13][kind]
 			if civilian: squad_hp=maxf(0,squad_hp-damage*.60)
 			else: hurt(damage)
@@ -889,7 +988,7 @@ func hurt(amount: float) -> void:
 	flash_time=.38
 	play_sound("hit")
 func create_charges() -> void:
-	var p=Vector3(world.center(world.end_z+8),0,world.end_z+8)
+	var p=world.exit_pos+Vector3(0,0,4)
 	for pos in [p+Vector3(-6.0,0,-2),p+Vector3(6.0,0,-4)]:
 		var n=Node3D.new()
 		scene_world.add_child(n);n.position=pos
@@ -902,6 +1001,7 @@ func update_mission(delta: float) -> void:
 			s.taken=true;s.node.queue_free()
 			reserve+=int(weapon.mag*2.4);hp=minf(100,hp+18);shield=minf(max_shield,shield+25);squad_hp=minf(100,squad_hp+10)
 			hint.text="Suprimentos recuperados: munição, reparo e suporte médico."
+			save_checkpoint()
 	if queen_injured:
 		for i in charge_nodes.size():
 			if i not in charges and is_instance_valid(charge_nodes[i]) and actor.position.distance_to(charge_nodes[i].position)<1.8:
@@ -918,22 +1018,29 @@ func update_mission(delta: float) -> void:
 						sparks(e.node.position+Vector3(0,2,0),Color("#ffb36c"))
 						muzzle_flash(e.node.position+Vector3(0,2,0))
 				play_sound("blast")
-	if stage_progress<4 and not wave_active and actor.position.distance_to(target_point())<5.4:
+	if side_active and enemies.is_empty():
+		side_active=false
+		if side_room not in cleared_optional:cleared_optional.append(side_room)
+		hint.text="Área secundária segura. Continue explorando."
+		shield=minf(max_shield,shield+8)
+		save_checkpoint()
+	if stage_progress<4 and not wave_active and not side_active and actor.position.distance_to(target_point())<5.4 and world.room_at(actor.position)==world.objective_rooms[stage_progress]:
 		spawn_wave()
 	if wave_active and enemies.is_empty():
 		wave_active=false
 		stage_progress+=1
 		shield=minf(max_shield,shield+15)
 		if stage_progress>=4:
-			if actor.position.distance_to(Vector3(world.center(world.end_z),0,world.end_z))<8.0:
+			if actor.position.distance_to(world.exit_pos)<8.0:
 				finish_stage()
 			else:
 				stage_progress=4
 				hint.text="Setor seguro. Avance até o ponto de extração."
+				save_checkpoint()
 			return
 		save_checkpoint()
 		hint.text="Setor seguro. Reagrupe-se e siga o sinal."
-	if stage_progress>=4 and not wave_active and actor.position.distance_to(Vector3(world.center(world.end_z),0,world.end_z))<5:
+	if stage_progress>=4 and not wave_active and not side_active and actor.position.distance_to(world.exit_pos)<5:
 		finish_stage()
 func finish_stage() -> void:
 	if active_stage>=2:
@@ -945,6 +1052,7 @@ func finish_stage() -> void:
 		show_interlude(active_stage+1)
 func pause_game() -> void:
 	if mode!="play":return
+	save_checkpoint()
 	mode="pause"
 	touch.reset();mouse_fire=false
 	pause_panel=panel(ui,.06,.25,.94,.74,Vector4.ZERO,.97)
@@ -966,67 +1074,100 @@ func mission_failed() -> void:
 	text_label(v,"A equipe não conseguiu prosseguir. O último ponto de controle foi preservado.",19)
 	button(v,"TENTAR NOVAMENTE",func():start_stage(active_stage,true),true)
 	button(v,"MENU PRINCIPAL",show_menu)
-func cinematic_ship(experimental: bool) -> void:
-	if is_instance_valid(preview):preview.queue_free()
-	preview=Node3D.new()
-	scene_world.add_child(preview)
-	preview.position=Vector3(0,1.15,0)
-	preview.rotation.y=PI*.66
-	var steel=M.mat(Color("#748593"),.65)
-	var dark=M.mat(Color("#273c4a"),.55)
-	var glow=M.mat(Color("#7ec7cf"),.4,1.35)
-	var length=5.7 if experimental else 7.5
-	M.ellipsoid(preview,Vector3(0,0,0),Vector3(1.18,.63,length*.5),steel,12)
-	M.box(preview,Vector3(0,.16,0),Vector3(1.92,.6,length*.72),dark)
-	for side in [-1,1]:
-		M.box(preview,Vector3(side*1.2,0,.65),Vector3(.76,.73,length*.60),steel)
-		M.ellipsoid(preview,Vector3(side*1.2,0,length*.27),Vector3(.44,.39,.48),glow,9)
-		for i in range(6):
-			M.box(preview,Vector3(side*1.61,.18,-length*.2+i*.35),Vector3(.035,.12,.19),glow)
-	M.box(preview,Vector3(0,.56,-length*.26),Vector3(1.13,.20,.84),glow)
-	if not experimental: M.box(preview,Vector3(0,-.56,.23),Vector3(.85,.38,1.85),steel)
-func show_interlude(which: int) -> void:
-	next_stage=which;cut_index=0
-	cut_pages = [
-		["CONVOCAÇÃO  ·  CATEGORIA B","Após o relatório de Kareth, Darian e Brek recebem a convocação. Galen reúne a equipe fixa no terminal orbital de Eryndor."],
-		["VARKESS  ·  ROTA DE SAERYN","A Varkess parte rumo a Veldran. Entregas em Nymara, Orvak, Sethyr e Ithar sustentam a expedição. As herdeiras Lysara e Veyra entram clandestinamente."],
-		["VELDRAN  ·  PLANETA 12","As duas são descobertas ao chegar à base Arken. Darian, Brek, Galen, Neris e Sorin organizam a expedição terrestre. A colônia ameaça a única instalação local."]
-	] if which==1 else [
-		["VELDRAN  ·  DEPOIS DO NINHO","A rainha é derrotada. Neris recebe atendimento por seus ferimentos graves. Após a recuperação, os membros aptos retornam para destruir o ninho."],
-		["RHAEN  ·  CATEGORIA A","A equipe aceita uma missão experimental de reconhecimento interestelar. Lysara e Veyra finalmente embarcam de forma oficial."],
-		["A DOBRA  ·  DESVIO","A nave emerge numa região escura e estranha. Não há a estrela esperada. Os sensores detectam uma embarcação enorme, aparentemente abandonada. Nenhuma transmissão é recebida."]
-	]
+func continue_campaign() -> void:
+	var cp=profile.get("checkpoint",{})
+	if cp.get("story_pending",false):
+		show_interlude(int(cp.get("stage",0)),true)
+	else:
+		start_stage(int(cp.get("stage",0)),true)
+
+func show_interlude(which: int,resume: bool=false) -> void:
+	next_stage=clampi(which,0,2)
+	cut_pages=Story.PAGES[next_stage]
+	cut_index=clampi(int(profile.checkpoint.get("story_page",0)),0,cut_pages.size()-1) if resume else 0
+	profile.checkpoint={"stage":next_stage,"progress":0,"story_pending":true,"story_page":cut_index,"reserve":M.STATS[int(profile.characters[0].weapon)].reserve}
+	save_profile()
+	mode="interlude"
+	reset_world()
 	show_cut_page()
+
+func story_background() -> void:
+	var bg=ColorRect.new()
+	bg.color=Color("#08151d");bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui.add_child(bg)
+
+func story_art(key: String,top: float=.18,bottom: float=.555) -> TextureRect:
+	var art=TextureRect.new()
+	art.texture=load("res://assets/story/%s.jpg"%key)
+	art.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.anchor_left=.025;art.anchor_right=.975;art.anchor_top=top;art.anchor_bottom=bottom
+	art.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui.add_child(art)
+	return art
+
 func show_cut_page() -> void:
 	mode="interlude"
 	reset_ui()
-	showcase(0 if next_stage==1 else 2)
-	cinematic_ship(next_stage==2)
-	gradient_overlay()
-	var a=layout(ui,.055,.055,.945,.23)
-	text_label(a,"INTERLÚDIO  //  %02d / %02d" %[cut_index+1,cut_pages.size()],15,Color("#75c6c0"))
-	text_label(a,cut_pages[cut_index][0],30,Color("#e0f2ed"))
-	var p=panel(ui,.04,.64,.96,.96,Vector4.ZERO,.93)
-	var v=layout(p,0,0,1,1,Vector4(18,18,-18,-18))
-	text_label(v,cut_pages[cut_index][1],21,Color("#d2e4df"))
-	var filler=Control.new();filler.size_flags_vertical=Control.SIZE_EXPAND_FILL;v.add_child(filler)
-	button(v,"PROSSEGUIR" if cut_index==cut_pages.size()-1 else "CONTINUAR  ›",func():
+	story_background()
+	profile.checkpoint.story_page=cut_index
+	save_profile()
+	var page=cut_pages[cut_index]
+	var top=layout(ui,.055,.035,.945,.17)
+	text_label(top,"LIVRO I   /   CAPÍTULO %02d   /   %02d DE %02d"%[next_stage+1,cut_index+1,cut_pages.size()],14,Color("#79c7c2"))
+	text_label(top,page[0],28,Color("#e5f0e9"))
+	story_art(page[2])
+	var caption=layout(ui,.055,.555,.945,.595)
+	text_label(caption,page[3],13,Color("#b1c4c6"),HORIZONTAL_ALIGNMENT_CENTER)
+	var card=panel(ui,.038,.60,.962,.98,Vector4.ZERO,.96)
+	var v=layout(card,0,0,1,1,Vector4(16,12,-16,-12))
+	v.add_theme_constant_override("separation",9)
+	var sc=ScrollContainer.new()
+	sc.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	v.add_child(sc)
+	var narrative=VBoxContainer.new()
+	narrative.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	sc.add_child(narrative)
+	text_label(narrative,page[1],20,Color("#d9e6e2"))
+	var row=HBoxContainer.new()
+	v.add_child(row)
+	if cut_index>0:button(row,"‹",func():cut_index-=1;show_cut_page(),false,47)
+	var skip=button(row,"PULAR",func():start_stage(next_stage),false,47)
+	skip.add_theme_font_size_override("font_size",15)
+	var more=button(row,"ENTRAR NA MISSÃO" if cut_index==cut_pages.size()-1 else "CONTINUAR  ›",func():
 		cut_index+=1
 		if cut_index>=cut_pages.size():start_stage(next_stage)
 		else:show_cut_page()
-	,true)
+	,true,47)
+	more.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	more.add_theme_font_size_override("font_size",16)
+	if cut_index==0:
+		button(v,"MENU PRINCIPAL",show_menu,false,39).add_theme_font_size_override("font_size",14)
+
 func show_end() -> void:
 	mode="end"
+	reset_world()
 	reset_ui()
-	gradient_overlay()
-	var p=panel(ui,.045,.16,.955,.88,Vector4.ZERO,.96)
-	var v=layout(p,0,0,1,1,Vector4(20,25,-20,-20))
-	text_label(v,"FIM DO PRIMEIRO ARCO",33,Color("#e0eee8"))
-	text_label(v,"REGISTRO  ·  UNIDADE DESCONHECIDA",14,Color("#86cac4"))
-	text_label(v,"Além dos organismos que tomaram a nave, a tripulação encontra uma unidade de androide extremamente deteriorada. O silêncio persiste. Sua origem ainda é desconhecida. A história continuará.",23)
-	text_label(v,"Campanha concluída. Novos registros desbloqueados no glossário.",17,Color("#beaa7a"))
-	button(v,"ARQUIVO DO UNIVERSO",show_codex,true)
-	button(v,"MENU PRINCIPAL",show_menu)
+	story_background()
+	var top=layout(ui,.055,.045,.945,.18)
+	text_label(top,"LIVRO I  ·  REGISTRO FINAL",15,Color("#7fc8c3"))
+	text_label(top,"O SILÊNCIO DA ARCA",30,Color("#e1eee8"))
+	story_art("ark",.17,.51)
+	var p=panel(ui,.042,.53,.958,.97,Vector4.ZERO,.96)
+	var v=layout(p,0,0,1,1,Vector4(18,16,-18,-16))
+	var sc=ScrollContainer.new()
+	sc.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	v.add_child(sc)
+	var prose=VBoxContainer.new();prose.size_flags_horizontal=Control.SIZE_EXPAND_FILL;sc.add_child(prose)
+	text_label(prose,"A equipe atravessa os compartimentos infestados até uma câmara isolada. Ali encontra uma unidade de androide original, obsoleta e extremamente deteriorada. Sua tecnologia é diferente de tudo o que os Eryndorianos conhecem.",19)
+	text_label(prose,"Nenhuma resposta explica a origem da nave, a interferência ou o motivo de a unidade estar ali. O registro da descoberta encerra este primeiro arco — a exploração efetiva e suas consequências pertencem ao Livro II.",19,Color("#c3d2ce"))
+	text_label(v,"CAMPANHA CONCLUÍDA  ·  REGISTROS DESBLOQUEADOS",13,Color("#dfb978"))
+	button(v,"ARQUIVO DO UNIVERSO",show_codex,true,50)
+	button(v,"MENU PRINCIPAL",show_menu,false,46)
+
 func create_sounds() -> void:
 	var specs={"shot":[.12,105.,.65],"reload":[.19,560.,.18],"blade":[.24,300.,.20],"hit":[.13,70.,.55],"blast":[.52,48.,.75]}
 	for key in specs:
@@ -1088,7 +1229,7 @@ func run_smoke() -> void:
 					if not e.dead:damage_enemy(e,10000)
 			update_enemies(.01)
 			if j==3:
-				actor.position=Vector3(world.center(world.end_z),0,world.end_z)
+				actor.position=world.exit_pos
 			update_mission(.01)
 			if j<3 and stage_progress!=j+1:ok=false
 		if i<2 and mode!="interlude":ok=false
