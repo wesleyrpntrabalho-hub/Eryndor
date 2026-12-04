@@ -94,7 +94,7 @@ static func prepare_fire(root: Node3D) -> void:
 	pose_arm(r.arms[0],gun.transform*r.grip_l.position,-1,1.0)
 	pose_arm(r.arms[1],gun.transform*r.grip_r.position,1,1.0)
 
-static func soldier(root: Node3D,delta: float,velocity: Vector3=Vector3.ZERO,aiming: bool=false,reload_progress: float=-1.0,downed: bool=false) -> void:
+static func soldier(root: Node3D,delta: float,velocity: Vector3=Vector3.ZERO,aiming: bool=false,reload_progress: float=-1.0,downed: bool=false,crouching: bool=false) -> void:
 	var r=soldier_rig(root)
 	if r.is_empty():return
 	delta=clampf(delta,0.0,.1)
@@ -119,6 +119,7 @@ static func soldier(root: Node3D,delta: float,velocity: Vector3=Vector3.ZERO,aim
 	var body:Node3D=r.body
 	var gait=float(r.run)*(1.0-down)
 	var bob=-.026-(.030+.025*absf(sin(r.phase)))*gait+.008*sin(r.clock*3.1)
+	if crouching and not downed:bob-=.22
 	var bend=.11*gait*(.35 if aiming else 1.0)
 	var lean=Vector3(-bend*r.dir.z,0,-bend*r.dir.x*.65)
 	if support and r.action=="rescue":bob-=sin(PI*p)*.15;lean.x-=sin(PI*p)*.22
@@ -184,6 +185,11 @@ static func soldier(root: Node3D,delta: float,velocity: Vector3=Vector3.ZERO,aim
 			goal_r=goal_r.lerp(arc,w)
 			hand_yaw=lerpf(-1.16,.85,act)*w
 			gun.rotation.x-=.23*w
+		elif r.action=="grenade" and reload_progress<0.0 and down<.4:
+			var throw_w=1.0-smoothstep(.62,1.0,p)
+			var arc=Vector3(.37,1.45+.38*sin(PI*p),lerpf(.20,-.57,smoothstep(.12,.65,p)))
+			goal_r=goal_r.lerp(arc,throw_w)
+			gun.rotation.x-=.27*throw_w
 		elif support and down<.4:
 			var support_w=sin(PI*p)
 			goal_r=goal_r.lerp(Vector3(.18,1.35,-.26) if r.action=="order" else Vector3(.15,.96,-.50),support_w)

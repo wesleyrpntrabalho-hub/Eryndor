@@ -28,6 +28,7 @@ func _draw() -> void:
 		var c=Color("#20333c") if rid>=0 else Color("#283c44")
 		if rid in visited:c=Color("#487c79")
 		elif rid in world.optional_rooms:c=Color("#323e3d")
+		if world.cover_cells.has(cell):c=Color("#a7997e") if rid in visited else Color("#514b48")
 		var xy=origin+(Vector2(cell-bounds.position))*scale_factor
 		draw_rect(Rect2(xy,Vector2.ONE*(scale_factor+.25)),c)
 	# Connected sections are visible, but rooms only reveal names after exploration.

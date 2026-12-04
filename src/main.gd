@@ -6,7 +6,7 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "0.7.0"
+const VERSION = "0.8.0"
 const Pose = preload("res://src/pose.gd")
 const Combat = preload("res://src/combat_math.gd")
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
@@ -45,10 +45,7 @@ var actor: Node3D
 var actor_cfg: Dictionary
 var preview: Node3D
 var aim = Vector3(0,0,-1)
-var touch_aim=Vector3(0,0,-1)
-var touch_reach=14.0
-var touch_start_delay=0.0
-var touch_pending=false
+var directional_input=false
 var aim_distance=14.0
 var mouse_seen=false
 var aim_target: Dictionary={}
@@ -62,6 +59,26 @@ var order_button: Button
 var assist_button: Button
 var combat_radio_cd=0.0
 var projectiles: Array=[]
+const GRENADE_MAX=4
+const GRENADE_RADIUS=3.6
+const FIELD_DURATION=5.0
+const FIELD_COOLDOWN=32.0
+const BOOST_DURATION=4.0
+const BOOST_COOLDOWN=24.0
+var grenades: Array=[]
+var grenade_stock=3
+var grenade_cd=0.0
+var field_time=0.0
+var field_cd=0.0
+var boost_time=0.0
+var boost_cd=0.0
+var near_cover=false
+var grenade_button: Button
+var field_button: Button
+var boost_button: Button
+var tactics_label: Label
+var field_ring: MeshInstance3D
+var boost_ring: MeshInstance3D
 const ENEMY_NAMES=["Parasita","Skarv juvenil","Skarv adulto","Rainha","Organismo"]
 const ORDERS=["FORMAR","DEFENDER","FOCAR"]
 var hp: float = 100.0
@@ -211,6 +228,7 @@ func reset_world() -> void:
 	enemies.clear()
 	effects.clear()
 	projectiles.clear()
+	grenades.clear()
 	team.clear()
 	charge_nodes.clear()
 	world = null
@@ -505,7 +523,7 @@ func preview_input(event: InputEvent) -> void:
 		elif event.index==preview_drag:preview_drag=-1
 	elif event is InputEventScreenDrag and event.index==preview_drag:
 		set_preview_angle(preview_yaw+event.relative.x*.012)
-	elif event is InputEventMouseButton and not OS.has_feature("mobile"):
+	elif event is InputEventMouseButton and not OS.has_feature("mobile") and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index==MOUSE_BUTTON_LEFT:preview_mouse=event.pressed
 		elif event.pressed and event.button_index==MOUSE_BUTTON_WHEEL_UP:zoom_preview(-.5)
 		elif event.pressed and event.button_index==MOUSE_BUTTON_WHEEL_DOWN:zoom_preview(.5)
@@ -593,8 +611,8 @@ func show_settings() -> void:
 	text_label(v,"CONFIGURAÇÕES",30,Color("#def4ed"))
 	text_label(v,"Controles, áudio e atualização do jogo",18,Color("#a4b8bc"))
 	button(v,"SOM: "+("LIGADO" if profile.sound else "DESLIGADO"),func(): profile.sound=not profile.sound; save_profile(); show_settings())
-	button(v,"MIRA AUXILIADA (TOQUE): "+("SIM" if profile.aim_assist else "NÃO"),func():profile.aim_assist=not profile.aim_assist;save_profile();show_settings(),false,46).add_theme_font_size_override("font_size",16)
-	text_label(v,"Auxílio leve somente na direção que você aponta. Não dispara sozinho.",14,Color("#a4b8bc"))
+	text_label(v,"CELULAR · DIRECIONAL + DISPARO",17,Color("#83c3ba"))
+	text_label(v,"Arraste à esquerda para andar e apontar. Toque ou segure à direita para atirar na última direção. Sem correção automática da mira.",15,Color("#a4b8bc"))
 	text_label(v,"ATUALIZAÇÕES AUTOMÁTICAS  ·  ATIVADAS",17,Color("#83c3ba"))
 	text_label(v,"O jogo procura novas versões ao abrir, baixa apenas o conteúdo necessário e mantém sua campanha e seus equipamentos.",17)
 	var running=Updater.installed_build()
@@ -694,6 +712,17 @@ func init_hud() -> void:
 	ammo_label=text_label(ammo_box,"",30,Color("#d7eee8"))
 	button(br,"RECARREGAR",reload_weapon,false,51).add_theme_font_size_override("font_size",13)
 	button(br,"LÂMINA",melee,false,51).add_theme_font_size_override("font_size",15)
+	var tactical=panel(ui,.025,.701,.975,.781,Vector4.ZERO,.88)
+	var tv=layout(tactical,0,0,1,1,Vector4(8,3,-8,-3))
+	tv.add_theme_constant_override("separation",2)
+	tactics_label=text_label(tv,"KIT TÁTICO",12,Color("#9acbbf"),HORIZONTAL_ALIGNMENT_CENTER)
+	var tr=HBoxContainer.new();tv.add_child(tr)
+	for entry in [["GRANADA",throw_grenade],["CAMPO",activate_field],["IMPULSO",activate_boost]]:
+		var b=button(tr,entry[0],entry[1],false,43)
+		b.add_theme_font_size_override("font_size",14);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if entry[0]=="GRANADA":grenade_button=b
+		elif entry[0]=="CAMPO":field_button=b
+		else:boost_button=b
 	var h=panel(ui,.09,.785,.91,.865,Vector4.ZERO,.63)
 	hint=text_label(h,"",16,Color("#d8dfd3"),HORIZONTAL_ALIGNMENT_CENTER)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -733,10 +762,14 @@ func start_stage(which: int, restore: bool = false) -> void:
 	max_shield=[70.,100.,85.,60.][int(actor_cfg.suit)]
 	hp=100;shield=max_shield;ammo=weapon.mag;reserve=weapon.reserve
 	reload_time=0;fire_cd=0;melee_cd=0;elapsed=0;flash_time=0;hits=0
+	grenade_stock=3;grenade_cd=0;field_time=0;field_cd=0;boost_time=0;boost_cd=0;near_cover=false
+	field_ring=tactical_ring(actor,Vector3.UP*.10,1.0,Color(.30,.78,.94,.78))
+	boost_ring=tactical_ring(actor,Vector3.UP*.07,.83,Color(.95,.76,.36,.78))
+	field_ring.hide();boost_ring.hide()
 	stage_progress=0;wave_active=false;wave_round=0;wave_limit=0;reinforcement_delay=-1;campaign_kills=0;squad_hp=100;queen_injured=false;blast_timer=0;charges=[]
 	visited_rooms=[0];recorded_rooms=[];cleared_optional=[];side_active=false;side_room=-1;last_room=-2
 	aim=Vector3(0,0,-1);mouse_fire=false;mouse_seen=false
-	touch_aim=aim;touch_reach=14.0;touch_pending=false;touch_start_delay=0;aim_distance=14.0;aim_target={};recoil=0;movement_amount=0
+	directional_input=false;aim_distance=float(weapon.range)*.82;aim_target={};recoil=0;movement_amount=0
 	formation_heading=aim;squad_order=0;hold_position=world.start_pos;combat_radio_cd=0
 	aiming_light=SpotLight3D.new()
 	aiming_light.spot_range=17
@@ -795,6 +828,9 @@ func start_stage(which: int, restore: bool = false) -> void:
 			for i in team.size():
 				team[i].node.position=world.nearest_open(actor.position+Vector3((i%2*2-1)*1.3,0,1.9+i*.3))
 			hp=100;shield=max_shield;reserve=maxi(int(cp.get("reserve",reserve)),weapon.mag*3)
+			grenade_stock=clampi(int(cp.get("grenades",3)),0,GRENADE_MAX)
+			field_cd=clampf(float(cp.get("field_cd",0)),0,FIELD_COOLDOWN)
+			boost_cd=clampf(float(cp.get("boost_cd",0)),0,BOOST_COOLDOWN)
 	init_hud()
 	mode="play"
 	track_camera(actor.position,1,true)
@@ -806,7 +842,7 @@ func save_checkpoint() -> void:
 	var used: Array=[]
 	for i in world.resupplies.size():
 		if world.resupplies[i].taken:used.append(i)
-	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":3,"elapsed":elapsed,"kills":campaign_kills,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used}
+	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":3,"elapsed":elapsed,"kills":campaign_kills,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used,"grenades":grenade_stock,"field_cd":field_cd,"boost_cd":boost_cd}
 	save_profile()
 
 func target_point() -> Vector3:
@@ -838,7 +874,7 @@ func update_exploration() -> void:
 func show_map() -> void:
 	if mode!="play":return
 	mode="map"
-	touch.reset();mouse_fire=false;touch_pending=false
+	touch.reset();mouse_fire=false
 	map_panel=panel(ui,.035,.055,.965,.945,Vector4.ZERO,.98)
 	map_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	var header=layout(map_panel,.045,.030,.955,.18)
@@ -874,6 +910,15 @@ func update_hud() -> void:
 		squad_label.text="  ·  ".join(names)
 		assist_button.disabled=nearby_downed().is_empty()
 		order_button.text="ORDEM: "+ORDERS[squad_order]
+	if is_instance_valid(grenade_button):
+		grenade_button.text="GRANADA  %d"%grenade_stock
+		grenade_button.disabled=grenade_stock<=0 or grenade_cd>0 or reload_time>0
+		field_button.text="CAMPO  %.0fs"%ceilf(field_time) if field_time>0 else ("CAMPO  %ds"%ceili(field_cd) if field_cd>0 else "CAMPO")
+		field_button.disabled=field_cd>0
+		boost_button.text="IMPULSO  %.0fs"%ceilf(boost_time) if boost_time>0 else ("IMPULSO  %ds"%ceili(boost_cd) if boost_cd>0 else "IMPULSO")
+		boost_button.disabled=boost_cd>0
+		tactics_label.text="ABRIGO PRÓXIMO · flanqueie para disparar" if near_cover else "KIT TÁTICO · granada / proteção / mobilidade"
+		tactics_label.modulate=Color("#cfe4c2") if near_cover else Color("#9acbbf")
 	ammo_label.text="%02d  /  %03d" %[ammo,reserve] if reload_time<=0 else "RECARREGANDO"
 	var total=world.objective_rooms.size()
 	objective.text="%d/%d  ·  "%[mini(stage_progress+1,total),total]+objective_text()
@@ -894,54 +939,47 @@ func _input(event: InputEvent) -> void:
 	if mode!="play" or not is_instance_valid(touch):return
 	if event is InputEventMouseButton and not OS.has_feature("mobile") and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
 		mouse_fire=false
-	if event is InputEventMouseMotion and not OS.has_feature("mobile"):
-		mouse_pos=event.position;mouse_seen=true
+	if event is InputEventMouseMotion and not OS.has_feature("mobile") and event.device!=InputEvent.DEVICE_ID_EMULATION and touch.move_id<0 and touch.aim_id<0:
+		directional_input=false;mouse_pos=event.position;mouse_seen=true
 	if event is InputEventScreenTouch and not event.pressed:
 		if event.index==touch.move_id:
 			touch.move_id=-1;touch.move_vector=Vector2.ZERO
 			get_viewport().set_input_as_handled()
 		if event.index==touch.aim_id:
-			if touch_pending:
-				resolve_aim(touch_aim,touch_reach,bool(profile.aim_assist))
-				fire_weapon()
-			touch_pending=false;touch_start_delay=0.0
-			touch.aim_id=-1;touch.aim_vector=Vector2.ZERO
+			touch.aim_id=-1
 			get_viewport().set_input_as_handled()
 		touch.queue_redraw()
 	elif event is InputEventScreenDrag:
 		var owned=false
 		if event.index==touch.move_id:
 			touch.move_vector=((event.position-touch.move_origin)/64).limit_length(1);owned=true
-		if event.index==touch.aim_id:
-			touch.aim_vector=((event.position-touch.aim_origin)/55).limit_length(1);owned=true
-			if touch.aim_vector.length()>.13:
-				touch_aim=Combat.screen_direction(camera,actor.position+Vector3.UP*.9,touch.aim_vector.normalized())
-				touch_reach=float(weapon.range)*.82
-				touch_start_delay=0.0
-				resolve_aim(touch_aim,touch_reach,bool(profile.aim_assist))
+			directional_input=true;mouse_seen=false
+			update_directional_aim(touch.move_vector)
+		# The right finger only fires, even if dragged across the screen.
+		if event.index==touch.aim_id:owned=true
 		if owned:
 			touch.queue_redraw();get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode=="play" and is_instance_valid(touch):
-		touch.reset();mouse_fire=false;touch_pending=false
+		touch.reset();mouse_fire=false
 
 func _unhandled_input(event: InputEvent) -> void:
 	if mode!="play" or not is_instance_valid(touch):return
 	if event is InputEventScreenTouch and event.pressed:
 		if event.position.x<get_viewport().get_visible_rect().size.x*.5 and touch.move_id<0:
+			directional_input=true;mouse_seen=false;mouse_fire=false
 			touch.move_id=event.index;touch.move_origin=event.position;touch.move_vector=Vector2.ZERO
 		elif event.position.x>=get_viewport().get_visible_rect().size.x*.5 and touch.aim_id<0:
-			touch.aim_id=event.index;touch.aim_origin=event.position;touch.aim_vector=Vector2.ZERO
-			var diff=Combat.flat(Combat.screen_plane(camera,event.position,.9)-actor.position)
-			touch_aim=diff.normalized() if diff.length()>.35 else aim
-			touch_reach=clampf(diff.length(),1.0,float(weapon.range)*2)
-			resolve_aim(touch_aim,touch_reach,bool(profile.aim_assist))
-			touch_pending=true;touch_start_delay=.085
+			directional_input=true;mouse_seen=false;mouse_fire=false
+			touch.aim_id=event.index;touch.aim_origin=event.position
+			update_directional_aim(touch.move_vector)
+			# Fire immediately on a tap; holding repeats at the weapon's cadence.
+			fire_weapon()
 		touch.queue_redraw()
-	elif event is InputEventMouseButton and not OS.has_feature("mobile"):
+	elif event is InputEventMouseButton and not OS.has_feature("mobile") and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index==MOUSE_BUTTON_LEFT:
-			mouse_fire=event.pressed;mouse_pos=event.position;mouse_seen=true
+			directional_input=false;mouse_fire=event.pressed;mouse_pos=event.position;mouse_seen=true
 			if event.pressed:
 				aim_at_mouse()
 				fire_weapon()
@@ -953,6 +991,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_M:show_map()
 		if event.keycode==KEY_Q:cycle_squad_order()
 		if event.keycode==KEY_E:assist_teammate()
+		if event.keycode==KEY_G:throw_grenade()
+		if event.keycode==KEY_C:activate_field()
+		if event.keycode==KEY_SHIFT:activate_boost()
+
+func update_directional_aim(direction: Vector2) -> void:
+	if direction.length()<=.13:return
+	var heading=Vector3(direction.x,0,direction.y).normalized()
+	resolve_aim(heading,float(weapon.range)*.82,false)
+	actor.rotation.y=atan2(-aim.x,-aim.z)
+	formation_heading=heading
 
 func aim_at_mouse() -> void:
 	var diff=Combat.flat(Combat.screen_plane(camera,mouse_pos,.9)-actor.position)
@@ -1018,25 +1066,24 @@ func _process(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):d.y+=1
 	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):d.x-=1
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):d.x+=1
-	var movement=Vector3(d.x,0,d.y).limit_length(1)
-	var speed=[5.8,5.0,5.4,6.5][int(actor_cfg.suit)]
+	var movement=Vector3(d.x,0,d.y).limit_length(1) if d.length()>.13 else Vector3.ZERO
+	var speed=[5.8,5.0,5.4,6.5][int(actor_cfg.suit)]*(1.32 if boost_time>0 else 1.0)
 	var pos=actor.position
 	actor.position=actor_move(pos,pos+movement*speed*delta)
 	track_camera(actor.position,delta)
 	movement_amount=movement.length()
 	if movement_amount>.15:formation_heading=movement.normalized()
-	if touch.aim_id>=0:resolve_aim(touch_aim,touch_reach,bool(profile.aim_assist))
-	elif mouse_seen and not OS.has_feature("mobile"):aim_at_mouse()
-	elif movement_amount>.15:
-		aim=movement.normalized();aim_distance=float(weapon.range)*.8
+	if directional_input or OS.has_feature("mobile") or touch.aim_id>=0 or touch.move_id>=0:
+		update_directional_aim(d)
+	elif mouse_seen:aim_at_mouse()
+	elif movement_amount>.13:
+		update_directional_aim(d)
 	actor.rotation.y=atan2(-aim.x,-aim.z)
 	var is_aiming=touch.aim_id>=0 or mouse_seen or mouse_fire or Input.is_physical_key_pressed(KEY_F)
 	var reload_progress=1.0-reload_time/float(weapon.reload) if reload_time>0 else -1.0
-	Pose.soldier(actor,delta,(actor.position-pos)/maxf(delta,.001),is_aiming,reload_progress)
-	if touch.aim_id>=0:
-		touch_start_delay=maxf(0.0,touch_start_delay-delta)
-		if touch_start_delay<=0:
-			touch_pending=false;fire_weapon()
+	near_cover=world.near_cover(actor.position)
+	Pose.soldier(actor,delta,(actor.position-pos)/maxf(delta,.001),is_aiming,reload_progress,false,near_cover and movement_amount<.13 and not is_aiming)
+	if touch.aim_id>=0:fire_weapon()
 	elif mouse_fire or Input.is_physical_key_pressed(KEY_F):fire_weapon()
 	aiming_light.position=actor.position+Vector3(0,1.65,0)
 	aiming_light.look_at(aiming_light.position+aim*6+Vector3(0,-1.05,0),Vector3.UP)
@@ -1046,6 +1093,7 @@ func _process(delta: float) -> void:
 	update_team(delta)
 	update_enemies(delta)
 	update_projectiles(delta)
+	update_tactics(delta)
 	update_effects(delta)
 	update_mission(delta)
 	if mode=="play":
@@ -1104,7 +1152,7 @@ func weapon_ray(n: Node3D,facing: Vector3,distance: float,reach: float,spread: f
 func update_aim_display() -> void:
 	var ray=weapon_ray(actor,aim,aim_distance,float(weapon.range))
 	aim_target=ray.enemy
-	var active=touch.aim_id>=0 or mouse_seen or Input.is_physical_key_pressed(KEY_F)
+	var active=directional_input or OS.has_feature("mobile") or touch.move_id>=0 or touch.aim_id>=0 or mouse_seen or Input.is_physical_key_pressed(KEY_F)
 	aim_laser.visible=active
 	if active:
 		var begin:Vector3=ray.start;var finish:Vector3=ray.end
@@ -1220,6 +1268,75 @@ func melee() -> void:
 	mesh.inner_radius=1.4;mesh.outer_radius=1.62
 	var fx=M.shape(scene_world,mesh,actor.position+Vector3(0,.9,0),M.mat(Color("#f5aa55"),0,1.4))
 	effects.append({"node":fx,"time":.18})
+func tactical_ring(parent: Node3D,at: Vector3,radius: float,col: Color) -> MeshInstance3D:
+	var ring=TorusMesh.new()
+	ring.inner_radius=radius*.91;ring.outer_radius=radius;ring.rings=32;ring.ring_segments=6
+	var n=M.shape(parent,ring,at,M.mat(col,0,.65))
+	n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return n
+
+func throw_grenade() -> void:
+	if mode!="play" or grenade_stock<=0 or grenade_cd>0 or reload_time>0:return
+	var dir=Combat.flat(aim).normalized()
+	if dir.length_squared()<.1:return
+	# Land on the near side of blockers. Neither throw nor blast tunnels through.
+	var origin:Vector3=actor.position
+	var limit=world.shot_limit(origin,dir,9.0)
+	var target=origin+dir*maxf(0.0,limit-.45)
+	if not world.is_open(target,.10):target=origin
+	grenade_stock-=1;grenade_cd=1.2;fire_cd=maxf(fire_cd,.55)
+	Pose.trigger(actor,"grenade",.55)
+	var n=M.ellipsoid(scene_world,origin+Vector3.UP*1.25,Vector3(.17,.22,.17),M.mat(Color("#60796c"),.45),12)
+	M.box(n,Vector3(0,.13,0),Vector3(.10,.07,.10),M.mat(Color("#ffc27a"),.10,1.5))
+	var warning=tactical_ring(scene_world,target+Vector3.UP*.06,GRENADE_RADIUS,Color(.98,.69,.28,.66))
+	grenades.append({"node":n,"warning":warning,"origin":origin,"target":target,"time":0.0})
+	play_sound("confirm")
+	save_checkpoint()
+	radio("DARIAN · Granada! Avançando após a explosão.",true)
+
+func activate_field() -> void:
+	if mode!="play" or field_cd>0:return
+	field_time=FIELD_DURATION;field_cd=FIELD_COOLDOWN
+	field_ring.show();play_sound("confirm")
+	save_checkpoint()
+	radio("BARREIRA CINÉTICA · Impactos reduzidos por 5 segundos.",true)
+
+func activate_boost() -> void:
+	if mode!="play" or boost_cd>0:return
+	boost_time=BOOST_DURATION;boost_cd=BOOST_COOLDOWN
+	boost_ring.show();play_sound("confirm")
+	save_checkpoint()
+	radio("IMPULSO BIOMECÂNICO · Mobilidade ampliada por 4 segundos.",true)
+
+func update_tactics(delta: float) -> void:
+	grenade_cd=maxf(0,grenade_cd-delta)
+	field_time=maxf(0,field_time-delta);field_cd=maxf(0,field_cd-delta)
+	boost_time=maxf(0,boost_time-delta);boost_cd=maxf(0,boost_cd-delta)
+	field_ring.visible=field_time>0;boost_ring.visible=boost_time>0
+	for i in range(grenades.size()-1,-1,-1):
+		var g=grenades[i]
+		g.time+=delta
+		var t=clampf(float(g.time)/.72,0,1)
+		g.node.position=g.origin.lerp(g.target,t)+Vector3.UP*(1.25*(1.0-t)+2.5*sin(PI*t)+.08)
+		g.node.rotation.x+=delta*8.0
+		if t>=1.0:
+			detonate_grenade(g.target)
+			g.node.queue_free();g.warning.queue_free();grenades.remove_at(i)
+
+func detonate_grenade(at: Vector3) -> void:
+	for e in enemies:
+		if e.dead:continue
+		var dist=Combat.flat(e.node.position-at).length()
+		if dist<=GRENADE_RADIUS and world.line_clear(at,e.node.position,.05):
+			damage_enemy(e,95.0*lerpf(1.0,.38,dist/GRENADE_RADIUS))
+			if not e.dead and e.kind!=3:e.stagger=maxf(float(e.stagger),.6)
+	# Conventional damage still passes through the queen's story-state guard.
+	var ring=tactical_ring(scene_world,at+Vector3.UP*.10,GRENADE_RADIUS*.50,Color(1.0,.60,.19,.85))
+	effects.append({"node":ring,"time":.32,"expand":3.0})
+	muzzle_flash(at+Vector3.UP*.42)
+	sparks(at+Vector3.UP*.4,Color("#e6a86a"))
+	play_sound("blast")
+
 func muzzle_flash(at: Vector3) -> void:
 	var fx=M.ellipsoid(scene_world,at,Vector3(.19,.20,.33),M.mat(Color("#fff1c4"),0,2.8),8)
 	effects.append({"node":fx,"time":.065,"expand":1.8})
@@ -1643,6 +1760,7 @@ func update_enemies(delta: float) -> void:
 		if dist>.9:enemy_move(e,dir,minf(speed*delta,diff.length()))
 		if dir.length_squared()>.01:n.rotation.y=atan2(-dir.x,-dir.z)
 func hurt(amount: float) -> void:
+	if field_time>0:amount*=.60
 	var absorbed=minf(shield,amount*.77)
 	shield-=absorbed
 	hp=maxf(0,hp-(amount-absorbed))
@@ -1662,7 +1780,8 @@ func update_mission(delta: float) -> void:
 		if not s.taken and actor.position.distance_to(s.position)<1.2:
 			s.taken=true;s.node.queue_free()
 			reserve+=int(weapon.mag*2.4);hp=minf(100,hp+18);shield=minf(max_shield,shield+25);heal_squad(10)
-			hint.text="Suprimentos recuperados: munição, reparo e suporte médico."
+			grenade_stock=mini(GRENADE_MAX,grenade_stock+1)
+			hint.text="Suprimentos: munição, granada, reparo e suporte médico."
 			save_checkpoint()
 	if queen_injured:
 		for i in charge_nodes.size():
@@ -1721,7 +1840,7 @@ func pause_game() -> void:
 	if mode!="play":return
 	save_checkpoint()
 	mode="pause"
-	touch.reset();mouse_fire=false;touch_pending=false
+	touch.reset();mouse_fire=false
 	pause_panel=panel(ui,.06,.25,.94,.74,Vector4.ZERO,.97)
 	pause_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	var v=layout(pause_panel,0,0,1,1,Vector4(20,20,-20,-20))
@@ -1729,7 +1848,7 @@ func pause_game() -> void:
 	button(v,"CONTINUAR",func():mode="play";pause_panel.queue_free(),true)
 	button(v,"REINICIAR CHECKPOINT",func():start_stage(active_stage,true))
 	button(v,"MENU PRINCIPAL",show_menu)
-	text_label(v,"Celular: arraste à esquerda para andar; toque e arraste à direita para mirar e disparar. PC: WASD, mouse, R e Espaço.",17)
+	text_label(v,"Celular: direcional esquerdo anda e aponta; toque ou segure à direita para disparar. PC: WASD, mouse, R, Espaço, G (granada), C (campo), Shift (impulso).",17)
 func mission_failed() -> void:
 	mode="failed"
 	mouse_fire=false

@@ -1,13 +1,13 @@
 # ERYNDOR — Primeiro Contato
-**Versão 0.7.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 0.8.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
-Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate de mira independente. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final ou vozes; animações procedurais articuladas).
+Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate tático com controle direcional no celular e mira independente no PC. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final ou vozes; animações procedurais articuladas).
 
 ## Como jogar
-- **Android:** toque/arraste à esquerda para movimentar. Toque à direita para mirar e atirar; arraste com o dedo direito para ajustar a direção enquanto dispara. Solte para parar. Botões inferiores recarregam e usam a lâmina. Movimentação e disparo funcionam simultaneamente.
-- **Windows:** WASD/setas, mouse para mirar, clique esquerdo para disparar, R para recarregar, Espaço ou mouse direito para lâmina, Q para alternar ordens da equipe, E para socorrer, Esc para pausar.
+- **Android:** toque/arraste à esquerda para movimentar e definir a direção de disparo. Toque ou segure à direita para atirar; arrastar o dedo direito não gira o personagem. Ao soltar o direcional, a última direção fica guardada. Botões inferiores recarregam e usam a lâmina. Granada, Campo e Impulso ficam na faixa tática.
+- **Windows:** WASD/setas, mouse para mirar, clique esquerdo para disparar, R para recarregar, Espaço ou mouse direito para lâmina, Q para alternar ordens da equipe, E para socorrer, G para granada, C para campo cinético, Shift para impulso, Esc para pausar.
 - Siga o marcador turquesa, explore rotas alternativas e elimine as ameaças dos setores. O botão MAPA (M no Windows) mostra o mapa tático e a rota recomendada. Salas opcionais guardam suprimentos, inimigos e registros de exploração. Caixas recuperam munição, integridade e armadura.
-- Combate: a mira mostra a trajetória desobstruída; marcadores confirmam acertos. No celular, toque/arraste à direita, com assistência direcional opcional nas configurações. Ordens de equipe: FORMAR, DEFENDER (segurar posição), FOCAR (concentrar fogo). Aproxime-se de aliado caído e toque SOCORRER.
+- Combate: a mira mostra a trajetória desobstruída; marcadores confirmam acertos. No celular, o direcional esquerdo determina a mira sem assistência automática. Ordens de equipe: FORMAR, DEFENDER (segurar posição), FOCAR (concentrar fogo). Aproxime-se de aliado caído e toque SOCORRER.
 - Arsenal: escolha o membro, arraste o modelo para girar 360°, aproxime/afaste com +/− e use os botões frente/costas. Personalize corpo, pele, cabelo, capacete, uniforme, cores, ombros, mochila e acessórios de arma (Darian, Brek e Galen). O uniforme de Darian altera velocidade e armadura; armas alteram dano, alcance, cadência, capacidade e recarga. O equipamento é salvo.
 - Campanha: Kareth → Veldran → nave abandonada. Prólogo e interlúdios com as artes originais do Livro I; glossário aberto por progresso. Veldran exige derrotar a rainha e colocar duas cargas. A identidade do androide permanece um mistério.
 - Nova campanha no menu principal: confirme o reinício e mantenha as personalizações. Uma campanha anterior fica disponível para restaurar. Checkpoints gravados localmente. Jogável sem conexão, sem login online obrigatório.
@@ -25,6 +25,13 @@ Cada push na branch main testa o jogo, gera APK e Windows, exporta o conteúdo P
 O APK 0.2.0, que já consultava as releases públicas via API, recebe 0.3.0 pelo mecanismo anterior. O conteúdo 0.3.0 também verifica o novo manifesto em segundo plano quando executado por um launcher anterior; a atualização é aplicada na próxima abertura do app. O APK 0.1.0 anterior à publicação do repositório ainda exige seu token de leitura opcional para obter o primeiro patch; o bootstrap original não pode ser modificado sem instalar outro APK. Nunca compartilhe token no chat nem o inclua no código.
 
 O launcher integrado permanece estável; atualizações de motor ou ABI exigem um instalador novo. Os testes automatizados verificam o cache legado, recusa de hash/tamanho/ABI incorretos, recuperação de pack corrompido, instalação real de um PCK e preservação do perfil. Depois de publicar, o CI consulta o manifesto e baixa o pack público sem credenciais.
+
+### 0.8.0 · Combate direcional e táticas
+- O direcional esquerdo controla simultaneamente movimento e orientação; o toque direito dispara imediatamente e continua enquanto pressionado. Sem mira automática nem giro pelo toque direito; a última direção é mantida ao parar. PC mantém a mira pelo mouse.
+- Coberturas físicas em setores dos três ambientes (rocha e módulos de carga): bloqueiam movimento, disparos, projéteis e ataques através do abrigo. A navegação contorna obstáculos. Mapa tático indica coberturas e Darian se agacha atrás delas quando imóvel e sem atirar.
+- Granadas: três iniciais, máximo de quatro, uma recuperada por caixa de suprimentos. Trajetória orientada pelo personagem, indicador da área, explosão com dano decrescente e bloqueada por paredes/cobertura; sem dano à equipe. O evento narrativo da rainha permanece obrigatório.
+- Campo cinético: 40% de redução de dano por 5 s, 32 s de intervalo entre usos. Impulso biomecânico: +32% de velocidade por 4 s, intervalo de 24 s. Ícones e contadores visíveis no HUD.
+- Saves compatíveis com as versões anteriores, estoque de granadas e recargas das habilidades salvos no checkpoint. Sem redução de qualidade gráfica ou de ondas/inimigos.
 
 ### 0.7.0 · Animações de combate
 - Articulações de quadris, joelhos, tornozelos, ombros, cotovelos, mãos e pescoço. Corrida frontal, lateral e de costas, respiração e poses de mira a duas mãos.
@@ -67,4 +74,4 @@ O launcher integrado permanece estável; atualizações de motor ou ABI exigem u
 **Assinatura:** sem os secrets ERYNDOR_KEYSTORE_BASE64, ERYNDOR_KEY_ALIAS e ERYNDOR_KEY_PASSWORD, o CI gera APK debug com chave temporária. Atualizações de conteúdo continuam funcionando. Para substituição de APK sem desinstalar, configure uma chave estável antes de distribuir a versão definitiva. Nunca versione a chave privada.
 
 ## Próximas revisões
-Cobertura, granadas e habilidades táticas; diálogos e interação ambiental; áudio, direção de arte e narrativa cinematográfica refinadas.
+Diálogos e interação ambiental; áudio, direção de arte e narrativa cinematográfica refinadas.

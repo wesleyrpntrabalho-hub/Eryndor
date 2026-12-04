@@ -76,6 +76,22 @@ func run() -> void:
 	await capture("Eryndor-Rainha.png")
 	game.show_map()
 	await capture("Eryndor-Mapa-Tatico.png")
+	game.start_stage(2)
+	game.set_process(false)
+	var c:Vector2i=game.world.cover_cells.keys()[0]
+	var p:Vector3=game.world.cell_world(c)
+	game.actor.position=p+Vector3.LEFT*2.1
+	game.track_camera(game.actor.position,1,true)
+	game.directional_input=true
+	game.resolve_aim(Vector3.FORWARD,9,false)
+	game.actor.rotation.y=0
+	game.near_cover=true
+	game.activate_field();game.activate_boost();game.throw_grenade()
+	game.update_tactics(.36)
+	for j in range(12):P.soldier(game.actor,.016)
+	game.update_aim_display();game.update_hud()
+	await capture("Eryndor-Taticas.png")
+	game.set_process(true)
 	game.show_interlude(1)
 	game.cut_index=3
 	game.show_cut_page()

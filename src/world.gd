@@ -21,6 +21,7 @@ const Layout = preload("res://src/map_layout.gd")
 const TILE = 2.0
 const ROOM_SPACING = 12
 var cells: Dictionary = {}
+var cover_cells: Dictionary = {}
 var rooms: Array = []
 var room_links: Array = []
 var objective_rooms: Array = []
@@ -84,14 +85,17 @@ func make_grid() -> void:
 	for x in range(low.x,high.x+1):
 		for y in range(low.y,high.y+1):
 			var c=Vector2i(x,y)
-			if not cells.has(c):astar.set_point_solid(c,true)
+			if not passable_cell(c):astar.set_point_solid(c,true)
+
+func passable_cell(c: Vector2i) -> bool:
+	return cells.has(c) and not cover_cells.has(c)
 
 func is_open(p: Vector3,radius: float=.0) -> bool:
-	if not cells.has(world_cell(p)):return false
+	if not passable_cell(world_cell(p)):return false
 	if radius<=0:return true
 	for k in range(8):
 		var angle=k*TAU/8
-		if not cells.has(world_cell(p+Vector3(cos(angle)*radius,0,sin(angle)*radius))):return false
+		if not passable_cell(world_cell(p+Vector3(cos(angle)*radius,0,sin(angle)*radius))):return false
 	return true
 
 func nearest_open(p: Vector3,radius: float=.35) -> Vector3:
@@ -133,7 +137,7 @@ func shot_limit(origin: Vector3,direction: Vector3,reach: float) -> float:
 	if d.length_squared()<.000001 or reach<=0:return 0.0
 	var pos=Vector2(origin.x,origin.z)
 	var c=Vector2i(floori((pos.x+TILE*.5)/TILE),floori((pos.y+TILE*.5)/TILE))
-	if not cells.has(c):return 0.0
+	if not passable_cell(c):return 0.0
 	var step=Vector2i(signi(int(signf(d.x))),signi(int(signf(d.y))))
 	var tx=INF;var tz=INF;var dx=INF;var dz=INF
 	if absf(d.x)>.000001:
@@ -146,14 +150,14 @@ func shot_limit(origin: Vector3,direction: Vector3,reach: float) -> float:
 		var t=minf(tx,tz)
 		if t>=reach:return reach
 		if absf(tx-tz)<.00001:
-			if not cells.has(c+Vector2i(step.x,0)) or not cells.has(c+Vector2i(0,step.y)):
+			if not passable_cell(c+Vector2i(step.x,0)) or not passable_cell(c+Vector2i(0,step.y)):
 				return maxf(0.0,t-.025)
 			c+=step;tx+=dx;tz+=dz
 		elif tx<tz:
 			c.x+=step.x;tx+=dx
 		else:
 			c.y+=step.y;tz+=dz
-		if not cells.has(c):return maxf(0.0,t-.025)
+		if not passable_cell(c):return maxf(0.0,t-.025)
 	return reach
 
 func route(from: Vector3,to: Vector3) -> Array:
@@ -188,6 +192,11 @@ func build(which: int, _menu: bool = false) -> void:
 	optional_rooms=design.optional
 	for i in design.rooms.size():carve_room(design.rooms[i],i)
 	for link in room_links:carve_corridor(link[0],link[1])
+	# Keep cover away from door axes, objective centres, extraction and terminals.
+	for r in rooms:
+		if int(r.id)==0 or int(r.id)==int(design.exit):continue
+		var c:Vector2i=r.cell+Vector2i(-2,-1)
+		if r.rect.has_point(c) and cells.get(c,-1)==r.id:cover_cells[c]=r.id
 	make_grid()
 	start_pos=room_position(0)
 	exit_pos=room_position(int(design.exit))
@@ -210,6 +219,7 @@ func build(which: int, _menu: bool = false) -> void:
 	for c in cells:
 		for side in sides:
 			if not cells.has(c+side): boundary(c,side)
+	for c in cover_cells:decorate_cover(cell_world(c))
 	for r in rooms:
 		decorate_room(r)
 		if int(r.id) in optional_rooms:
@@ -268,6 +278,29 @@ func boundary(c: Vector2i,side: Vector2i) -> void:
 		if hash_value%2==0:
 			stone(p+Vector3(side.x,0,side.y)*1.6,rng.randf_range(1.4,2.1),M.mat(Color("#3d323e"),.05),false)
 		if hash_value==0:crystals(edge+Vector3(side.x,0,side.y)*.10)
+
+# One real 2 m obstruction; its navigation, movement and ray bounds share the
+# same tile. Adjacent tiles remain open so allies and enemies can flank it.
+func decorate_cover(p: Vector3) -> void:
+	var color=[Color("#536255"),Color("#635363"),Color("#526a76")][stage]
+	var trim=[Color("#9aab8d"),Color("#b29a85"),Color("#92bbbf")][stage]
+	if stage==2:
+		M.box(self,p+Vector3.UP*.59,Vector3(1.98,1.18,1.98),M.mat(color,.45))
+		M.bevel(self,p+Vector3.UP*1.15,Vector3(1.98,.27,1.98),M.mat(trim,.42))
+		for side in [-1,1]:
+			M.box(self,p+Vector3(side*.76,.61,0),Vector3(.12,1.25,1.99),M.mat(Color("#293944"),.52))
+	else:
+		M.box(self,p+Vector3.UP*.44,Vector3(1.98,.88,1.98),M.mat(color,0,0,.92))
+		V.crag(self,p+Vector3.UP*.99,Vector3(1.0,.48,1.0),M.mat(color.lightened(.11),0,0,.9),3)
+		V.crag(self,p+Vector3(-.35,1.18,.25),Vector3(.58,.41,.63),M.mat(trim.darkened(.18),0,0,.91),5)
+	# Corner accents distinguish usable cover from purely decorative scenery.
+	for side in [-1,1]:
+		M.box(self,p+Vector3(side*.78,1.31,.78),Vector3(.16,.07,.16),M.mat(trim,0,.17))
+
+func near_cover(p: Vector3) -> bool:
+	for c in cover_cells:
+		if cell_world(c).distance_squared_to(Vector3(p.x,0,p.z))<7.29:return true
+	return false
 
 func decorate_room(r: Dictionary) -> void:
 	var p=room_position(int(r.id))

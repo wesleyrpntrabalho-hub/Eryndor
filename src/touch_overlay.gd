@@ -4,7 +4,6 @@ var aim_id = -1
 var move_origin = Vector2.ZERO
 var aim_origin = Vector2.ZERO
 var move_vector = Vector2.ZERO
-var aim_vector = Vector2.ZERO
 var reticle_visible=false
 var reticle=Vector2.ZERO
 var reticle_color=Color("#cde3df")
@@ -21,7 +20,6 @@ func reset() -> void:
 	move_id = -1
 	aim_id = -1
 	move_vector = Vector2.ZERO
-	aim_vector = Vector2.ZERO
 	reticle_visible=false
 	hit_timer=0
 	queue_redraw()
@@ -32,7 +30,12 @@ func _draw() -> void:
 	if move_id >= 0:
 		stick(move_origin,move_vector,Color("#8ec4c6"))
 	if aim_id >= 0:
-		stick(aim_origin,aim_vector,Color("#e8b273"))
+		var col=Color("#e8b273")
+		draw_circle(aim_origin,39,Color(col,.19))
+		draw_arc(aim_origin,39,0,TAU,48,Color(col,.85),2.2,true)
+		draw_arc(aim_origin,15,0,TAU,28,col,2,true)
+		for v in [Vector2.UP,Vector2.DOWN,Vector2.LEFT,Vector2.RIGHT]:
+			draw_line(aim_origin+v*19,aim_origin+v*28,col,2,true)
 	if reticle_visible:
 		draw_arc(reticle,reticle_size,0,TAU,32,Color(reticle_color,.85),1.7,true)
 		for v in [Vector2.UP,Vector2.DOWN,Vector2.LEFT,Vector2.RIGHT]:
