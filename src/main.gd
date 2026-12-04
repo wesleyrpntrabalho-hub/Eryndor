@@ -6,7 +6,8 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "1.0.0"
+const VERSION = "1.1.0"
+const UI = preload("res://src/interface.gd")
 const BattleFX = preload("res://src/combat_fx.gd")
 const BattleAudio = preload("res://src/combat_audio.gd")
 const FieldStory = preload("res://src/field_story.gd")
@@ -138,6 +139,9 @@ var objective: Label
 var status: Label
 var ammo_label: Label
 var hint: Label
+var hp_caption: Label
+var armor_caption: Label
+var radio_caption: Label
 var hp_bar: ProgressBar
 var armor_bar: ProgressBar
 var squad_bar: ProgressBar
@@ -293,37 +297,49 @@ func text_label(parent: Control, value: String, size: int = 20, color: Color = C
 	var l = Label.new()
 	l.text = value
 	l.add_theme_font_size_override("font_size",size)
+	if size>=24:l.add_theme_font_override("font",UI.typography())
 	l.add_theme_color_override("font_color",color)
 	l.horizontal_alignment = align
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
-func style(bg: Color, border: Color, width: int=1, radius: int=7) -> StyleBoxFlat:
-	var s = StyleBoxFlat.new()
-	s.bg_color = bg
-	s.border_color = border
-	s.set_border_width_all(width)
-	s.set_corner_radius_all(radius)
-	s.content_margin_left = 14
-	s.content_margin_right = 14
-	s.content_margin_top = 8
-	s.content_margin_bottom = 8
-	return s
+func style(bg: Color, border: Color, width: int=1, radius: int=3) -> StyleBoxFlat:
+	return UI.box(bg,border,width,radius)
+
 func button(parent: Control, caption: String, action: Callable, primary: bool = false, height: float = 52) -> Button:
 	var b = Button.new()
 	b.text = caption
 	b.custom_minimum_size.y = height
-	b.add_theme_font_size_override("font_size",20)
-	b.add_theme_color_override("font_color",Color("#def4ee"))
-	b.add_theme_stylebox_override("normal",style(Color("#244b50") if primary else Color(0.04,.09,.13,.92),Color("#80c7bd") if primary else Color("#37505d"),1,5))
-	b.add_theme_stylebox_override("hover",style(Color("#365f60"),Color("#a5d9c9"),1,5))
-	b.add_theme_stylebox_override("pressed",style(Color("#152f38"),Color("#b1e4dd"),2,5))
-	b.add_theme_stylebox_override("disabled",style(Color("#1c262d"),Color("#37464c"),1,5))
-	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size",18)
+	if primary:b.add_theme_font_override("font",UI.typography())
+	UI.skin(b,primary,height<46)
 	b.pressed.connect(action)
 	parent.add_child(b)
 	return b
+
+func icon_button(parent: Control, caption: String, key: String, action: Callable, primary: bool=false,height: float=52) -> Button:
+	var b=button(parent,caption,action,primary,height)
+	UI.attach_icon(b,key)
+	return b
+
+func section_tag(parent: Control,caption: String,color: Color=UI.CYAN) -> Label:
+	var l=text_label(parent,caption,12,color)
+	l.add_theme_font_override("font",UI.typography())
+	return l
+
+func ornament(parent: Control,scan: bool=false) -> void:
+	var frame=UI.Ornament.new()
+	frame.scan=scan
+	parent.add_child(frame)
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+func anchored_label(parent: Control,caption: String,font_size: int,col: Color,rect: Vector4,centered: bool=false) -> Label:
+	var l=text_label(parent,caption,font_size,col,HORIZONTAL_ALIGNMENT_CENTER if centered else HORIZONTAL_ALIGNMENT_LEFT)
+	l.anchor_left=rect.x;l.anchor_top=rect.y;l.anchor_right=rect.z;l.anchor_bottom=rect.w
+	l.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	return l
+
 func layout(parent: Control, x1: float,y1: float,x2: float,y2: float, margins: Vector4=Vector4.ZERO) -> VBoxContainer:
 	var v = VBoxContainer.new()
 	v.anchor_left=x1; v.anchor_top=y1; v.anchor_right=x2; v.anchor_bottom=y2
@@ -332,27 +348,36 @@ func layout(parent: Control, x1: float,y1: float,x2: float,y2: float, margins: V
 	parent.add_child(v)
 	return v
 func panel(parent: Control, x1: float,y1: float,x2: float,y2: float, offsets: Vector4=Vector4.ZERO, opacity: float=.82) -> Panel:
-	var p = Panel.new()
-	p.anchor_left=x1; p.anchor_top=y1; p.anchor_right=x2; p.anchor_bottom=y2
-	p.offset_left=offsets.x; p.offset_top=offsets.y; p.offset_right=offsets.z; p.offset_bottom=offsets.w
-	p.add_theme_stylebox_override("panel",style(Color(.025,.06,.085,opacity),Color(.22,.38,.43,.8),1,7))
-	parent.add_child(p)
+	var p=UI.Chrome.new()
+	p.opacity=opacity
+	p.anchor_left=x1;p.anchor_top=y1;p.anchor_right=x2;p.anchor_bottom=y2
+	p.offset_left=offsets.x;p.offset_top=offsets.y;p.offset_right=offsets.z;p.offset_bottom=offsets.w
 	p.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	parent.add_child(p)
 	return p
+
+func backdrop_art(key: String,top: float=0.0,bottom: float=1.0,tint: Color=Color.WHITE) -> TextureRect:
+	var a=TextureRect.new()
+	a.texture=load("res://assets/story/%s.jpg"%key)
+	a.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	a.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	a.anchor_left=0;a.anchor_top=top;a.anchor_right=1;a.anchor_bottom=bottom
+	a.self_modulate=tint
+	a.mouse_filter=Control.MOUSE_FILTER_IGNORE;ui.add_child(a)
+	return a
+
 func gradient_overlay() -> void:
-	var rect = TextureRect.new()
+	if not is_instance_valid(preview):backdrop_art("planet",0,1,Color(.25,.37,.43,.43))
+	var rect=TextureRect.new()
 	var g=Gradient.new()
-	g.offsets=PackedFloat32Array([0,.25,.52,.77,1])
-	g.colors=PackedColorArray([Color(.015,.035,.06,.98),Color(.015,.035,.06,.65),Color(.015,.035,.06,0),Color(.015,.035,.06,.63),Color(.015,.035,.06,1)])
+	g.offsets=PackedFloat32Array([0,.20,.48,.68,1])
+	g.colors=PackedColorArray([Color(.015,.035,.06,.98),Color(.015,.035,.06,.76),Color(.015,.035,.06,.10),Color(.015,.035,.06,.72),Color(.015,.035,.06,1)])
 	var tex=GradientTexture2D.new()
-	tex.gradient=g
-	tex.width=16; tex.height=512
-	tex.fill_from=Vector2(0,0); tex.fill_to=Vector2(0,1)
-	rect.texture=tex
-	rect.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	tex.gradient=g;tex.width=16;tex.height=512;tex.fill_from=Vector2(0,0);tex.fill_to=Vector2(0,1)
+	rect.texture=tex;rect.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	rect.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	ui.add_child(rect)
+	rect.mouse_filter=Control.MOUSE_FILTER_IGNORE;ui.add_child(rect)
+	ornament(ui)
 func showcase(which: int = 0) -> void:
 	reset_world()
 	setup_light(which,true)
@@ -388,31 +413,69 @@ func showcase(which: int = 0) -> void:
 	scene_world.add_child(preview)
 	camera.position=Vector3(0,4.5,8.7)
 	camera.look_at(Vector3(0,1.65,0))
+func menu_row_button(row: HBoxContainer,caption: String,key: String,action: Callable) -> Button:
+	var b=icon_button(row,caption,key,action,false,61)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size",15)
+	return b
+
 func show_menu() -> void:
 	mode="menu"
 	picked=0
 	reset_ui()
-	showcase()
-	gradient_overlay()
-	var title=layout(ui,0,0,1,.29,Vector4(28,42,-28,0))
-	text_label(title,"ARQUIVO DE MISSÃO  ·  SAERYN",15,Color("#80c6c1"),HORIZONTAL_ALIGNMENT_CENTER)
-	text_label(title,"E R Y N D O R",45,Color("#e1f3ed"),HORIZONTAL_ALIGNMENT_CENTER)
-	text_label(title,"PRIMEIRO CONTATO",19,Color("#c4b084"),HORIZONTAL_ALIGNMENT_CENTER)
-	text_label(title,"RPG DE AÇÃO • HORROR CÓSMICO",13,Color("#9caeb4"),HORIZONTAL_ALIGNMENT_CENTER)
-	var actions=layout(ui,.055,.59,.945,1,Vector4(0,0,0,-18))
-	actions.add_theme_constant_override("separation",7)
+	reset_world()
+	var bg=ColorRect.new()
+	bg.color=UI.INK;bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui.add_child(bg);bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var cp=profile.get("checkpoint",{})
-	if cp is Dictionary and not cp.is_empty():
-		button(actions,"CONTINUAR CAMPANHA",func(): continue_campaign(),true)
-	else:
-		button(actions,"INICIAR CAMPANHA" if not profile.finished else "REJOGAR CAMPANHA",show_new_campaign,true)
+	if not cp is Dictionary:cp={}
+	var chapter=clampi(int(cp.get("stage",unlocked)),0,2)
+	# Original chapter imagery; no new art or external assets are required.
+	backdrop_art(["planet","varkess","experimental"][chapter],0,.56)
+	var shade=TextureRect.new()
+	var gradient=Gradient.new()
+	gradient.offsets=PackedFloat32Array([0,.13,.34,.59,.86,1])
+	gradient.colors=PackedColorArray([Color(.025,.06,.09,.95),Color(.025,.06,.09,.72),Color(.025,.06,.09,.02),Color(.025,.06,.09,.06),Color(.025,.06,.09,.91),UI.INK])
+	var texture=GradientTexture2D.new();texture.gradient=gradient;texture.width=8;texture.height=512
+	texture.fill_from=Vector2.ZERO;texture.fill_to=Vector2(0,1)
+	shade.texture=texture;shade.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;shade.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	shade.anchor_right=1;shade.anchor_bottom=.56;ui.add_child(shade)
+	ornament(ui)
+	var eyebrow=anchored_label(ui,"S A E R Y N     /     F O R Ç A   D E   E X P L O R A Ç Ã O",11,UI.CYAN,Vector4(.055,.021,.945,.074),true)
+	eyebrow.add_theme_font_override("font",UI.typography())
+	var logo=UI.Wordmark.new()
+	logo.anchor_left=.045;logo.anchor_top=.075;logo.anchor_right=.955;logo.anchor_bottom=.175
+	ui.add_child(logo)
+	anchored_label(ui,"P R I M E I R O   C O N T A T O",15,Color("#f3c388"),Vector4(.055,.177,.945,.222),true)
+	# An unobstructed visual window across the center of the illustration.
+	var telemetry=panel(ui,.055,.423,.945,.525,Vector4.ZERO,.92)
+	var info=layout(telemetry,0,0,1,1,Vector4(14,10,-14,-10))
+	info.add_theme_constant_override("separation",4)
+	var r=HBoxContainer.new();info.add_child(r)
+	var state=section_tag(r,"◆  "+("CAMPANHA CONCLUÍDA" if profile.finished else ("CHECKPOINT DISPONÍVEL" if not cp.is_empty() else "SISTEMA PRONTO")),UI.CYAN)
+	state.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	section_tag(r,"LIVRO I  /  %02d"%(chapter+1),UI.AMBER)
+	text_label(info,TITLES[chapter],19,UI.TEXT)
+	var progress=int(cp.get("progress",0))
+	text_label(info,("REGISTRO %02d/12  •  "%clampi(progress+1,1,12) if not cp.is_empty() and not cp.get("story_pending",false) else "")+TEASERS[chapter],13,UI.MUTED)
+	if not cp.is_empty() and not cp.get("story_pending",false):
+		var meter_line=bar(info,UI.CYAN,12,3,12);meter_line.value=clampi(progress,0,12)
+	var actions=layout(ui,.055,.548,.945,.936)
+	actions.add_theme_constant_override("separation",9)
+	section_tag(actions,"01  /  OPERAÇÕES",UI.AMBER)
+	var primary=icon_button(actions,"CONTINUAR CAMPANHA" if not cp.is_empty() else ("REJOGAR CAMPANHA" if profile.finished else "INICIAR CAMPANHA"),"play",continue_campaign if not cp.is_empty() else show_new_campaign,true,66)
+	primary.add_theme_font_size_override("font_size",20)
 	if not cp.is_empty():
-		button(actions,"NOVA CAMPANHA",show_new_campaign,false,48)
-	button(actions,"ARSENAL & PERSONALIZAÇÃO",show_wardrobe)
-	button(actions,"CAPÍTULOS",show_chapters)
-	button(actions,"ARQUIVO DO UNIVERSO",show_codex)
-	button(actions,"CONFIGURAÇÕES  /  ATUALIZAÇÕES",show_settings,false,47)
-	text_label(actions,"V"+VERSION+"  •  ATUALIZAÇÃO AUTOMÁTICA",13,Color("#8199a4"),HORIZONTAL_ALIGNMENT_CENTER)
+		icon_button(actions,"NOVA CAMPANHA","new",show_new_campaign,false,43).add_theme_font_size_override("font_size",15)
+	section_tag(actions,"02  /  CENTRAL DE MISSÃO",UI.MUTED)
+	var row=HBoxContainer.new();row.add_theme_constant_override("separation",8);actions.add_child(row)
+	menu_row_button(row,"ARSENAL","arsenal",show_wardrobe)
+	menu_row_button(row,"CAPÍTULOS","chapters",show_chapters)
+	row=HBoxContainer.new();row.add_theme_constant_override("separation",8);actions.add_child(row)
+	menu_row_button(row,"ARQUIVO","archive",show_codex)
+	menu_row_button(row,"AJUSTES","settings",show_settings)
+	var footer=anchored_label(ui,"V"+VERSION+"   /   SINCRONIZAÇÃO AUTOMÁTICA   ◆   OFFLINE OK",11,UI.MUTED,Vector4(.04,.948,.96,.987),true)
+	footer.add_theme_font_override("font",UI.typography())
 func campaign_snapshot() -> Dictionary:
 	return {"unlocked":unlocked,"finished":profile.finished,"checkpoint":profile.checkpoint.duplicate(true),"journal":profile.journal.duplicate(true)}
 
@@ -446,7 +509,8 @@ func show_new_campaign() -> void:
 	gradient_overlay()
 	var p=panel(ui,.045,.24,.955,.78,Vector4.ZERO,.98)
 	var v=layout(p,0,0,1,1,Vector4(20,20,-20,-20))
-	text_label(v,"NOVA CAMPANHA",32,Color("#d9eee8"))
+	section_tag(v,"PROTOCOLO  /  REINÍCIO",UI.AMBER)
+	text_label(v,"NOVA CAMPANHA",32,UI.TEXT)
 	text_label(v,"Recomeçar pelo Capítulo 1? Seu arsenal, aparência e configurações serão mantidos. O progresso atual será substituído; uma cópia da campanha anterior ficará disponível aqui.",19)
 	button(v,"CONFIRMAR NOVA CAMPANHA",restart_campaign,true,57)
 	if not profile.campaign_backup.is_empty():
@@ -457,15 +521,38 @@ func show_chapters() -> void:
 	mode="menu"
 	reset_ui()
 	gradient_overlay()
-	var v=layout(ui,.06,.06,.94,.95)
-	text_label(v,"CAMPANHA",37,Color("#d5ebe7"))
-	text_label(v,"CAPÍTULOS DE ERYNDOR",15,Color("#75c5bf"))
+	var v=layout(ui,.05,.045,.95,.962)
+	v.add_theme_constant_override("separation",12)
+	section_tag(v,"ARQUIVO OPERACIONAL  /  LIVRO I")
+	text_label(v,"CAPÍTULOS",35,UI.TEXT)
+	text_label(v,"%d de 3 capítulos disponíveis"%(unlocked+1),15,UI.MUTED)
+	var scroll=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	var cards=VBoxContainer.new();cards.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	cards.add_theme_constant_override("separation",12);scroll.add_child(cards)
 	for i in range(3):
 		var idx=i
-		var b=button(v,"%02d   %s" % [i+1,TITLES[i]],func(): show_interlude(idx),i<=unlocked,71)
-		b.disabled=i>unlocked
-		text_label(v,TEASERS[i] if i<=unlocked else "Conclua o capítulo anterior.",17,Color("#a9bac0"))
-	button(v,"VOLTAR",show_menu)
+		var unlocked_now=i<=unlocked
+		var card=UI.Chrome.new();card.opacity=.95;card.custom_minimum_size.y=155
+		card.accent=UI.CYAN if unlocked_now else UI.MUTED;cards.add_child(card)
+		var row=HBoxContainer.new();card.add_child(row);row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left=9;row.offset_top=9;row.offset_right=-9;row.offset_bottom=-9
+		row.add_theme_constant_override("separation",12)
+		var thumb=TextureRect.new()
+		thumb.texture=load("res://assets/story/%s.jpg"%["eryndor","varkess","experimental"][i])
+		thumb.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;thumb.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		thumb.custom_minimum_size.x=123;thumb.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		if not unlocked_now:thumb.self_modulate=Color(.27,.35,.39,.8)
+		row.add_child(thumb)
+		var body=VBoxContainer.new();body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		body.add_theme_constant_override("separation",4);row.add_child(body)
+		section_tag(body,"CAPÍTULO %02d  //  "%(i+1)+("LIBERADO" if unlocked_now else "BLOQUEADO"),UI.CYAN if unlocked_now else UI.MUTED)
+		text_label(body,TITLES[i],18,UI.TEXT)
+		text_label(body,TEASERS[i] if unlocked_now else "Conclua o capítulo anterior.",13,UI.MUTED)
+		var b=icon_button(body,"ABRIR MISSÃO" if unlocked_now else "INDISPONÍVEL","play" if unlocked_now else "lock",func():show_interlude(idx),unlocked_now,38)
+		b.add_theme_font_size_override("font_size",13);b.disabled=not unlocked_now
+	icon_button(v,"VOLTAR AO MENU","back",show_menu,false,48)
 func show_wardrobe() -> void:
 	mode="wardrobe"
 	wardrobe_tab=0;preview_yaw=PI;preview_zoom=7.7;preview_drag=-1;preview_mouse=false;preview_auto=false
@@ -474,10 +561,12 @@ func show_wardrobe() -> void:
 	camera.position=Vector3(0,3.4,9)
 	camera.look_at(Vector3(0,.32,0))
 	camera.size=preview_zoom
+	ornament(ui,true)
 	# The 3D viewport stays unobstructed; only the top and bottom controls are opaque.
-	var top=layout(ui,.055,.018,.945,.175)
+	var top_card=panel(ui,.033,.012,.967,.172,Vector4.ZERO,.84)
+	var top=layout(top_card,0,0,1,1,Vector4(13,8,-13,-8))
 	top.add_theme_constant_override("separation",4)
-	text_label(top,"ARSENAL  /  360°",30,Color("#e1f3ed"))
+	text_label(top,"ARSENAL  /  360°",26,UI.TEXT)
 	text_label(top,"PERSONALIZAÇÃO  ·  TRIPULAÇÃO",13,Color("#83bcb8"))
 	var roster=HBoxContainer.new()
 	top.add_child(roster)
@@ -555,7 +644,7 @@ func refresh_preview() -> void:
 	for child in options_box.get_children():
 		options_box.remove_child(child); child.queue_free()
 	for i in wardrobe_tabs.size():
-		wardrobe_tabs[i].add_theme_stylebox_override("normal",style(Color("#244b50") if i==wardrobe_tab else Color(0.04,.09,.13,.92),Color("#80c7bd") if i==wardrobe_tab else Color("#37505d"),1,5))
+		UI.skin(wardrobe_tabs[i],i==wardrobe_tab,true)
 	var p=profile.characters[picked]
 	if wardrobe_tab==0:
 		add_option("BIOTIPO",M.BUILDS,"build",p,3)
@@ -586,41 +675,60 @@ func add_option(name: String, values: Array, key: String, p: Dictionary, count: 
 	var l=text_label(row,str(values[int(p[key])]),18,Color("#dcece9"),HORIZONTAL_ALIGNMENT_CENTER)
 	l.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	button(row,"+",func(): p[key]=posmod(int(p[key])+1,count);save_profile();refresh_preview(),false,35)
+func archive_card(list: Control,title: String,body: String,tag: String="REGISTRO") -> void:
+	var panel_box=PanelContainer.new()
+	var skin=UI.box(Color(.045,.083,.115,.97),Color("#304b58"),1,3)
+	skin.border_width_left=3;skin.content_margin_left=12;skin.content_margin_right=12
+	skin.content_margin_top=10;skin.content_margin_bottom=12
+	panel_box.add_theme_stylebox_override("panel",skin)
+	panel_box.mouse_filter=Control.MOUSE_FILTER_IGNORE;list.add_child(panel_box)
+	var content=VBoxContainer.new();content.add_theme_constant_override("separation",5)
+	panel_box.add_child(content)
+	section_tag(content,tag,UI.AMBER)
+	text_label(content,title,18,UI.CYAN)
+	text_label(content,body,16,UI.TEXT)
+
 func show_codex() -> void:
 	mode="codex"
 	reset_ui()
 	gradient_overlay()
-	var v=layout(ui,.055,.04,.945,.96)
-	text_label(v,"ARQUIVO DO UNIVERSO",32,Color("#e0edeb"))
-	text_label(v,"Registros desbloqueados com a campanha",16,Color("#83b3b1"))
+	var v=layout(ui,.05,.045,.95,.962)
+	section_tag(v,"BANCO DE DADOS  /  SAERYN")
+	text_label(v,"ARQUIVO DO UNIVERSO",30,UI.TEXT)
+	text_label(v,"Registros desbloqueados com a campanha",15,UI.MUTED)
 	var sc=ScrollContainer.new()
-	sc.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical=Control.SIZE_EXPAND_FILL;sc.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(sc)
 	var list=VBoxContainer.new()
 	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation",14)
+	list.add_theme_constant_override("separation",11)
 	sc.add_child(list)
 	var tier=3 if profile.get("finished",false) else unlocked
+	section_tag(list,"01  /  CONHECIMENTO DO UNIVERSO")
 	for item in CODEX:
-		if item[2]>tier: continue
-		text_label(list,item[0],20,Color("#8ed9d0"))
-		text_label(list,item[1],19,Color("#c5d4d6"))
+		if item[2]>tier:continue
+		archive_card(list,item[0],item[1],"CLASSIFICAÇÃO  /  UNIVERSO")
+	section_tag(list,"02  /  TRIPULAÇÃO")
 	for i in CREW.size():
-		if i>1 and tier<1: continue
-		text_label(list,CREW[i].to_upper(),19,Color("#8ed9d0"))
-		text_label(list,ROLES[i],17)
-	if not profile.journal.is_empty():
-		append_journal_records(list,-1)
-	button(v,"VOLTAR",show_menu)
+		if i>1 and tier<1:continue
+		archive_card(list,CREW[i].to_upper(),ROLES[i],"PESSOAL  /  %02d"%(i+1))
+	if not profile.journal.is_empty():append_journal_records(list,-1)
+	icon_button(v,"VOLTAR AO MENU","back",show_menu,false,48)
 func show_settings() -> void:
 	mode="settings"
 	reset_ui()
 	gradient_overlay()
 	var p=panel(ui,.04,.09,.96,.9,Vector4.ZERO,.96)
-	var v=layout(p,0,0,1,1,Vector4(20,20,-20,-20))
-	v.add_theme_constant_override("separation",8)
-	text_label(v,"CONFIGURAÇÕES",30,Color("#def4ed"))
-	text_label(v,"Controles, áudio e atualização do jogo",18,Color("#a4b8bc"))
+	var shell=layout(p,0,0,1,1,Vector4(16,16,-16,-16))
+	shell.add_theme_constant_override("separation",10)
+	section_tag(shell,"SISTEMA  /  PREFERÊNCIAS")
+	text_label(shell,"CONFIGURAÇÕES",30,UI.TEXT)
+	var scroll=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	shell.add_child(scroll)
+	var v=VBoxContainer.new();v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation",10);scroll.add_child(v)
+	section_tag(v,"01  /  ÁUDIO E VISUAL",UI.AMBER)
 	button(v,"SOM: "+("LIGADO" if profile.sound else "DESLIGADO"),func(): profile.sound=not profile.sound; save_profile(); show_settings())
 	button(v,"SANGUE E FLUIDOS: "+("LIGADOS" if profile.blood else "DESLIGADOS"),func(): profile.blood=not profile.blood; save_profile(); show_settings(),false,44)
 	text_label(v,"CELULAR · DOIS ANALÓGICOS",17,Color("#83c3ba"))
@@ -638,7 +746,7 @@ func show_settings() -> void:
 			DirAccess.remove_absolute("user://update_config.cfg")
 			update_label.text="Token antigo removido. As atualizações públicas não precisam de login."
 		)
-	button(v,"VOLTAR",show_menu)
+	icon_button(shell,"VOLTAR","back",show_menu,false,46)
 
 func legacy_update() -> void:
 	# This runs only for copies of the original embedded launcher.
@@ -676,93 +784,109 @@ func check_for_update() -> void:
 			update_button.disabled=false
 
 
-func bar(parent: Control, col: Color, max_value: float, height: float=10) -> ProgressBar:
-	var b=ProgressBar.new()
-	b.max_value=max_value; b.value=max_value
-	b.show_percentage=false
-	b.custom_minimum_size.y=height
-	b.add_theme_stylebox_override("background",style(Color(.025,.055,.07,.8),Color("#324653"),1,2))
-	b.add_theme_stylebox_override("fill",style(col,col,0,2))
+func bar(parent: Control,col: Color,max_value: float,height: float=10,segments: int=10) -> ProgressBar:
+	var b=UI.SegmentBar.new()
+	b.max_value=max_value;b.value=max_value;b.tone=col;b.segment_count=segments
+	b.show_percentage=false;b.custom_minimum_size.y=height
 	parent.add_child(b)
 	return b
 
+func meter(parent: Control,caption: String,glyph: String,color: Color,maximum: float,height: float) -> Dictionary:
+	var row=HBoxContainer.new();row.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation",5);parent.add_child(row)
+	var pic=TextureRect.new();pic.texture=UI.icon(glyph,color);pic.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;pic.custom_minimum_size=Vector2(15,15);pic.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	row.add_child(pic)
+	var label=text_label(row,caption,12,UI.TEXT)
+	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var gauge=bar(parent,color,maximum,height)
+	return {"label":label,"bar":gauge}
+
 func init_hud() -> void:
 	reset_ui()
-	var top=panel(ui,.025,.015,.975,.195,Vector4.ZERO,.87)
-	var v=layout(top,0,0,1,1,Vector4(13,8,-13,-8))
+	var top=panel(ui,.020,.012,.980,.186,Vector4.ZERO,.91)
+	var v=layout(top,0,0,1,1,Vector4(11,7,-11,-7))
 	v.add_theme_constant_override("separation",4)
-	headline=text_label(v,TITLES[active_stage],21,Color("#dbeae7"))
-	var row=HBoxContainer.new(); v.add_child(row)
-	var lead=VBoxContainer.new();lead.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(lead)
-	text_label(lead,"DARIAN   •   INTEGRIDADE",12,Color("#8eafb4"))
-	hp_bar=bar(lead,Color("#69b99c"),100,10)
-	armor_bar=bar(lead,Color("#6e9dce"),max_shield,7)
-	var ammo_box=VBoxContainer.new()
-	ammo_box.custom_minimum_size.x=116
-	ammo_box.add_theme_constant_override("separation",2)
-	ammo_box.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	row.add_child(ammo_box)
-	text_label(ammo_box,"MUNIÇÃO",11,Color("#a2bbbf"),HORIZONTAL_ALIGNMENT_CENTER)
-	ammo_label=text_label(ammo_box,"",22,Color("#d7eee8"),HORIZONTAL_ALIGNMENT_CENTER)
-	ammo_label.autowrap_mode=TextServer.AUTOWRAP_OFF
-	var map_button=button(row,"MAPA",show_map,false,44)
-	map_button.add_theme_font_size_override("font_size",14)
+	var header=HBoxContainer.new();header.add_theme_constant_override("separation",6);v.add_child(header)
+	headline=text_label(header,"%02d  /  %s"%[active_stage+1,TITLES[active_stage]],17,UI.TEXT)
+	headline.add_theme_font_override("font",UI.typography());headline.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	headline.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	var map_button=icon_button(header,"MAPA","map",show_map,false,31)
+	map_button.add_theme_font_size_override("font_size",12)
 	hud_buttons.append(map_button)
-	hud_buttons.append(button(row,"Ⅱ",pause_game,false,44))
-	objective=text_label(v,"",17,Color("#c7dfd7"))
-	status=text_label(v,"",13,Color("#dbb876"))
-	squad_bar=bar(v,Color("#b59c62"),100,6)
-	var orders=panel(ui,.025,.20,.975,.271,Vector4.ZERO,.90)
+	var pause_button=icon_button(header,"","pause",pause_game,false,31)
+	pause_button.custom_minimum_size.x=40
+	hud_buttons.append(pause_button)
+	var instruments=HBoxContainer.new()
+	instruments.add_theme_constant_override("separation",12);v.add_child(instruments)
+	var lead=VBoxContainer.new();lead.add_theme_constant_override("separation",1);lead.size_flags_horizontal=Control.SIZE_EXPAND_FILL;instruments.add_child(lead)
+	var health=meter(lead,"DARIAN   //   100%","health",Color("#8cdbb4"),100,7)
+	hp_caption=health.label;hp_bar=health.bar
+	var armor=meter(lead,"BLINDAGEM   //   70/70","shield",Color("#79b7de"),max_shield,6)
+	armor_caption=armor.label;armor_bar=armor.bar
+	var ammo_box=VBoxContainer.new()
+	ammo_box.custom_minimum_size.x=139
+	ammo_box.add_theme_constant_override("separation",1)
+	ammo_box.mouse_filter=Control.MOUSE_FILTER_IGNORE;instruments.add_child(ammo_box)
+	var ammo_title=text_label(ammo_box,M.WEAPONS[int(actor_cfg.weapon)].to_upper(),11,UI.MUTED,HORIZONTAL_ALIGNMENT_CENTER)
+	ammo_title.autowrap_mode=TextServer.AUTOWRAP_OFF
+	ammo_label=text_label(ammo_box,"",25,UI.TEXT,HORIZONTAL_ALIGNMENT_CENTER)
+	ammo_label.add_theme_font_override("font",UI.typography())
+	ammo_label.autowrap_mode=TextServer.AUTOWRAP_OFF
+	text_label(ammo_box,"CARREGADOR  /  RESERVA",10,UI.MUTED,HORIZONTAL_ALIGNMENT_CENTER)
+	objective=text_label(v,"",15,UI.AMBER)
+	objective.add_theme_font_override("font",UI.typography())
+	status=text_label(v,"",12,UI.MUTED)
+	squad_bar=bar(v,Color("#baac81"),100,4,14)
+	var orders=panel(ui,.020,.191,.980,.261,Vector4.ZERO,.90)
 	var line=layout(orders,0,0,1,1,Vector4(9,4,-9,-4))
-	line.add_theme_constant_override("separation",1)
-	squad_label=text_label(line,"",12,Color("#98c6c5"),HORIZONTAL_ALIGNMENT_CENTER)
-	var order_row=HBoxContainer.new();line.add_child(order_row)
-	order_button=button(order_row,"ORDEM: FORMAR",cycle_squad_order,false,33)
-	order_button.add_theme_font_size_override("font_size",14);order_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	assist_button=button(order_row,"INTERAGIR",interact_context,false,33)
-	assist_button.add_theme_font_size_override("font_size",14)
+	line.add_theme_constant_override("separation",3)
+	squad_label=text_label(line,"",12,UI.TEXT,HORIZONTAL_ALIGNMENT_CENTER)
+	var order_row=HBoxContainer.new();order_row.add_theme_constant_override("separation",7);line.add_child(order_row)
+	order_button=icon_button(order_row,"ORDEM: FORMAR","squad",cycle_squad_order,false,33)
+	order_button.add_theme_font_size_override("font_size",13);order_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	assist_button=icon_button(order_row,"INTERAGIR","interact",interact_context,false,33)
+	assist_button.add_theme_font_size_override("font_size",13);assist_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	assist_button.disabled=true
 	hud_buttons.append(order_button);hud_buttons.append(assist_button)
-	# Only a slim five-button rail at the bottom; no interactive strip in the
-	# thumb area. Ammo is a read-only indicator in the header.
-	var bottom=panel(ui,.025,.929,.975,.985,Vector4.ZERO,.88)
+	# Action keys retain real Button hitboxes and identical touch ownership.
+	var bottom=panel(ui,.020,.925,.980,.987,Vector4.ZERO,.94)
 	var br=HBoxContainer.new()
 	br.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	br.offset_left=5;br.offset_right=-5;br.offset_top=4;br.offset_bottom=-4
-	br.add_theme_constant_override("separation",4)
-	br.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	bottom.add_child(br)
-	var entries=[["RECARGA",reload_weapon],["LÂMINA",melee],["GRANADA",throw_grenade],["CAMPO",activate_field],["IMPULSO",activate_boost]]
+	br.offset_left=5;br.offset_right=-5;br.offset_top=3;br.offset_bottom=-3
+	br.add_theme_constant_override("separation",4);br.mouse_filter=Control.MOUSE_FILTER_IGNORE;bottom.add_child(br)
+	var entries=[["RECARGA","reload",reload_weapon],["LÂMINA","blade",melee],["GRANADA","grenade",throw_grenade],["CAMPO","field",activate_field],["IMPULSO","boost",activate_boost]]
 	for entry in entries:
-		var b=button(br,entry[0],entry[1],false,42)
-		b.add_theme_font_size_override("font_size",13)
-		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		# Tight style margins let five legible buttons fit even on narrow phones.
-		for state in ["normal","hover","pressed","disabled"]:
-			var sb=b.get_theme_stylebox(state).duplicate()
-			sb.content_margin_left=5;sb.content_margin_right=5
-			sb.content_margin_top=3;sb.content_margin_bottom=3
-			b.add_theme_stylebox_override(state,sb)
+		var b=UI.ActionKey.new()
+		b.text=entry[0];b.custom_minimum_size.y=42
+		b.add_theme_font_size_override("font_size",11)
+		b.glyph=UI.icon(entry[1],Color.WHITE);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		UI.skin(b,false,true);b.pressed.connect(entry[2]);br.add_child(b)
 		hud_buttons.append(b);action_buttons.append(b)
 		if entry[0]=="GRANADA":grenade_button=b
 		elif entry[0]=="CAMPO":field_button=b
 		elif entry[0]=="IMPULSO":boost_button=b
-	var h=panel(ui,.075,.851,.925,.924,Vector4.ZERO,.62)
-	hint=text_label(h,"",14,Color("#d8dfd3"),HORIZONTAL_ALIGNMENT_CENTER)
-	hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hint.offset_left=9;hint.offset_right=-9;hint.offset_top=4;hint.offset_bottom=-4
-	var boss_panel=panel(ui,.08,.274,.92,.332,Vector4.ZERO,.9)
-	var bv=layout(boss_panel,0,0,1,1,Vector4(12,4,-12,-4))
-	text_label(bv,"RAINHA DO NINHO",14,Color("#e3b295"),HORIZONTAL_ALIGNMENT_CENTER)
-	boss_bar=bar(bv,Color("#cb7657"),100,10)
-	boss_panel.hide()
+	var h=panel(ui,.052,.845,.948,.918,Vector4.ZERO,.77)
+	h.accent=UI.AMBER
+	var radio_area=layout(h,0,0,1,1,Vector4(12,5,-12,-5))
+	radio_area.mouse_filter=Control.MOUSE_FILTER_IGNORE;radio_area.add_theme_constant_override("separation",1)
+	radio_caption=section_tag(radio_area,"◈  COMUNICADOR  /  CANAL DA EQUIPE",UI.CYAN)
+	hint=text_label(radio_area,"",13,UI.TEXT)
+	hint.size_flags_vertical=Control.SIZE_EXPAND_FILL;hint.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	var boss_panel=panel(ui,.08,.269,.92,.323,Vector4.ZERO,.93)
+	boss_panel.accent=UI.DANGER
+	var bv=layout(boss_panel,0,0,1,1,Vector4(12,4,-12,-4));bv.add_theme_constant_override("separation",4)
+	text_label(bv,"HOSTIL ALFA  /  RAINHA DO NINHO",13,UI.DANGER,HORIZONTAL_ALIGNMENT_CENTER)
+	boss_bar=bar(bv,Color("#d48470"),100,8,20);boss_panel.hide()
 	flash_rect=ColorRect.new()
-	flash_rect.color=Color(0.9,.17,.11,0)
+	flash_rect.color=Color(.90,.17,.11,0)
 	flash_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	flash_rect.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var vignette=Shader.new()
+	vignette.code="shader_type canvas_item; void fragment(){vec2 p=abs(UV*2.0-1.0); float edge=smoothstep(.44,1.0,max(p.x,p.y)); COLOR.a*=edge;}"
+	var fm=ShaderMaterial.new();fm.shader=vignette;flash_rect.material=fm
 	ui.add_child(flash_rect)
-	touch=Touch.new()
-	ui.add_child(touch)
+	touch=Touch.new();ui.add_child(touch)
 	update_hud()
 
 func start_stage(which: int, restore: bool = false) -> void:
@@ -924,10 +1048,11 @@ func show_map() -> void:
 	map_panel=panel(ui,.035,.055,.965,.945,Vector4.ZERO,.98)
 	map_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	var header=layout(map_panel,.045,.030,.955,.18)
-	text_label(header,"MAPA TÁTICO",27,Color("#dfeee8"))
+	section_tag(header,"NAVEGAÇÃO  //  CARTOGRAFIA DE CAMPO")
+	text_label(header,"MAPA TÁTICO",27,UI.TEXT)
 	text_label(header,"%s  •  %d/%d setores visitados"%[TITLES[active_stage],visited_rooms.size(),world.rooms.size()],14)
 	var map=MapView.new()
-	map.anchor_left=.04;map.anchor_top=.18;map.anchor_right=.96;map.anchor_bottom=.73
+	map.anchor_left=.035;map.anchor_top=.19;map.anchor_right=.965;map.anchor_bottom=.732
 	map_panel.add_child(map)
 	map.configure(world,visited_rooms,actor.position,target_point(),surveyed_rooms)
 	var footer=layout(map_panel,.045,.745,.955,.98)
@@ -936,7 +1061,7 @@ func show_map() -> void:
 	text_label(footer,"● Você    ◯ Objetivo    ? Desconhecido    R Cartografado
 ♦ Achado opcional    Linha turquesa: próximo caminho",12,Color("#adc1c7"))
 	var map_actions=HBoxContainer.new();footer.add_child(map_actions)
-	var journal_button=button(map_actions,"DIÁRIO",show_mission_journal,false,46)
+	var journal_button=icon_button(map_actions,"DIÁRIO","archive",show_mission_journal,false,46)
 	journal_button.add_theme_font_size_override("font_size",16)
 	journal_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var resume_button=button(map_actions,"VOLTAR À MISSÃO",func():
@@ -968,8 +1093,7 @@ func append_journal_records(list: Control,chapter: int=-1) -> void:
 		)
 		text_label(list,"REGISTROS DE EXPLORAÇÃO" if kind=="evidence" else "CONVERSAS DA EQUIPE",23,Color("#e6c17f"))
 		for record in records:
-			text_label(list,str(record.get("title","Registro")).to_upper(),17,Color("#8ed9d0"))
-			text_label(list,str(record.get("text","")),16,Color("#c5d4d6"))
+			archive_card(list,str(record.get("title","Registro")).to_upper(),str(record.get("text","")),"EVIDÊNCIA" if kind=="evidence" else "COMUNICAÇÃO")
 
 func show_mission_journal() -> void:
 	if mode!="map" or not is_instance_valid(map_panel):return
@@ -977,7 +1101,8 @@ func show_mission_journal() -> void:
 	var p=panel(ui,.035,.055,.965,.945,Vector4.ZERO,.98)
 	p.mouse_filter=Control.MOUSE_FILTER_STOP
 	var v=layout(p,0,0,1,1,Vector4(17,16,-17,-16))
-	text_label(v,"DIÁRIO DA MISSÃO",28,Color("#dfeee8"))
+	section_tag(v,"ARQUIVO DE CAMPO  //  REGISTRO LOCAL")
+	text_label(v,"DIÁRIO DA MISSÃO",28,UI.TEXT)
 	text_label(v,"%s  ·  %d/%d achados investigados"%[TITLES[active_stage],inspected_objects.size(),world.story_objects.size()],14,Color("#a2d8cf"))
 	var scroll=ScrollContainer.new();scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;v.add_child(scroll)
@@ -997,6 +1122,11 @@ func objective_text() -> String:
 func update_hud() -> void:
 	if not is_instance_valid(objective):return
 	hp_bar.value=hp;armor_bar.value=shield
+	hp_caption.text="DARIAN    //    %d%%"%int(hp)
+	hp_caption.modulate=UI.DANGER if hp<30 else UI.TEXT
+	armor_caption.text="BLINDAGEM    //    %d/%d"%[int(shield),int(max_shield)]
+	var color=UI.DANGER if hp<30 else Color("#8cdbb4")
+	if hp_bar.tone!=color:hp_bar.tone=color;hp_bar.queue_redraw()
 	squad_bar.value=squad_hp
 	if is_instance_valid(squad_label):
 		var names=PackedStringArray()
@@ -1014,23 +1144,30 @@ func update_hud() -> void:
 		field_button.disabled=field_cd>0
 		boost_button.text="IMPULSO\n%.0fs"%ceilf(boost_time) if boost_time>0 else ("IMPULSO\n%ds"%ceili(boost_cd) if boost_cd>0 else "IMPULSO")
 		boost_button.disabled=boost_cd>0
+		grenade_button.set_cooldown(grenade_cd/1.2)
+		field_button.set_cooldown(field_cd/FIELD_COOLDOWN,field_time>0)
+		boost_button.set_cooldown(boost_cd/BOOST_COOLDOWN,boost_time>0)
+		action_buttons[0].set_cooldown(reload_time/maxf(.01,float(weapon.reload)),reload_time>0)
+		action_buttons[1].set_cooldown(melee_cd/.88)
 	ammo_label.text="%02d / %03d" %[ammo,reserve] if reload_time<=0 else "REC. %.1fs"%reload_time
-	ammo_label.modulate=Color("#e9c488") if reload_time>0 else Color("#d7eee8")
+	ammo_label.modulate=UI.AMBER if reload_time>0 else (UI.DANGER if ammo<=maxi(1,int(weapon.mag*.15)) else UI.TEXT)
 	var total=world.objective_rooms.size()
 	objective.text="%d/%d  ·  "%[mini(stage_progress+1,total),total]+objective_text()
 	var remaining=int(actor.position.distance_to(target_point())) if is_instance_valid(actor) else 0
 	var clock="%02d:%02d"%[int(elapsed)/60,int(elapsed)%60]
 	if wave_active or side_active:
-		status.text="ONDA %d/%d · %d AMEAÇAS · EQUIPE %d%% · %s"%[wave_round,wave_limit,enemies.size(),int(squad_hp),clock]
-	else:status.text="%s · %d/%d setores · %s"%[world.room_name(world.room_at(actor.position)),visited_rooms.size(),world.rooms.size(),clock]
+		status.text="ONDA %d/%d   ·   %d HOSTIS   ·   %s"%[wave_round,wave_limit,enemies.size(),clock]
+	else:status.text="%s   ·   %d/%d SETORES   ·   %s"%[world.room_name(world.room_at(actor.position)),visited_rooms.size(),world.rooms.size(),clock]
 	if near_cover:status.text+=" · ABRIGO"
+	status.modulate=UI.AMBER if wave_active or side_active else UI.MUTED
+	radio_caption.modulate=UI.AMBER if combat_radio_cd>0 else UI.CYAN
 	if active_stage==1:
 		boss_bar.get_parent().get_parent().hide()
 		for e in enemies:
 			if int(e.kind)==3:
 				boss_bar.get_parent().get_parent().show()
 				boss_bar.value=100*float(e.hp)/float(e.max_hp)
-	flash_rect.color.a=flash_time*.5
+	flash_rect.color.a=flash_time*.95
 # Touch ownership is explicit. Only real buttons claim new presses;
 # decorative HUD panels, radio captions and read-only indicators never do.
 func hud_button_at(point: Vector2) -> Button:
@@ -2150,8 +2287,9 @@ func pause_game() -> void:
 	pause_panel=panel(ui,.06,.25,.94,.74,Vector4.ZERO,.97)
 	pause_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	var v=layout(pause_panel,0,0,1,1,Vector4(20,20,-20,-20))
-	text_label(v,"MISSÃO PAUSADA",30,Color("#d9eee8"))
-	button(v,"CONTINUAR",func():mode="play";pause_panel.queue_free(),true)
+	section_tag(v,"CONTROLE TÁTICO  /  SUSPENSO",UI.AMBER)
+	text_label(v,"MISSÃO PAUSADA",30,UI.TEXT)
+	icon_button(v,"CONTINUAR","play",func():mode="play";pause_panel.queue_free(),true)
 	button(v,"REINICIAR CHECKPOINT",func():start_stage(active_stage,true))
 	button(v,"MENU PRINCIPAL",show_menu)
 	text_label(v,"Celular: analógico esquerdo anda; segure e arraste o direito para virar e atirar continuamente. PC: WASD, mouse, R, Espaço, E (interagir/socorrer), G, C e Shift.",17)
@@ -2161,7 +2299,9 @@ func mission_failed() -> void:
 	var p=panel(ui,.045,.30,.955,.75,Vector4.ZERO,.98)
 	p.mouse_filter=Control.MOUSE_FILTER_STOP
 	var v=layout(p,0,0,1,1,Vector4(18,20,-18,-20))
-	text_label(v,"MISSÃO INTERROMPIDA",29,Color("#e4a589"))
+	p.accent=UI.DANGER
+	section_tag(v,"COMUNICAÇÃO  /  SINAL PERDIDO",UI.DANGER)
+	text_label(v,"MISSÃO INTERROMPIDA",29,UI.DANGER)
 	text_label(v,"A equipe não conseguiu prosseguir. O último ponto de controle foi preservado.",19)
 	button(v,"TENTAR NOVAMENTE",func():start_stage(active_stage,true),true)
 	button(v,"MENU PRINCIPAL",show_menu)
@@ -2187,6 +2327,7 @@ func story_background() -> void:
 	bg.color=Color("#08151d");bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	ui.add_child(bg)
+	ornament(ui)
 
 func story_art(key: String,top: float=.18,bottom: float=.555) -> TextureRect:
 	var art=TextureRect.new()
@@ -2207,7 +2348,8 @@ func show_cut_page() -> void:
 	var page=cut_pages[cut_index]
 	var top=layout(ui,.055,.035,.945,.17)
 	text_label(top,"LIVRO I   /   CAPÍTULO %02d   /   %02d DE %02d"%[next_stage+1,cut_index+1,cut_pages.size()],14,Color("#79c7c2"))
-	text_label(top,page[0],28,Color("#e5f0e9"))
+	text_label(top,page[0],28,UI.TEXT)
+	var progress=bar(top,UI.CYAN,float(cut_pages.size()),4,cut_pages.size());progress.value=cut_index+1
 	story_art(page[2])
 	var caption=layout(ui,.055,.555,.945,.595)
 	text_label(caption,page[3],13,Color("#b1c4c6"),HORIZONTAL_ALIGNMENT_CENTER)

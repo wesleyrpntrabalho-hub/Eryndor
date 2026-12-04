@@ -8,12 +8,24 @@ func capture(file: String) -> void:
 	var img=root.get_texture().get_image()
 	if img!=null and not img.is_empty():
 		img.save_png("res://dist/"+file)
+		if "--qa-images" in OS.get_cmdline_user_args() and file in ["Eryndor-Menu.png","Eryndor-Menu-Campanha.png","Eryndor-Interface.png","Eryndor-Arsenal.png","Eryndor-Mapa-Tatico.png","Eryndor-Capitulos.png"]:
+			var small=img.duplicate()
+			small.resize(270,480,Image.INTERPOLATE_LANCZOS)
+			print("ERYNDOR_QA_IMAGE ",file," ",Marshalls.raw_to_base64(small.save_jpg_to_buffer(.76)))
 func run() -> void:
 	root.size=Vector2i(540,960)
 	var game=load("res://main.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
 	await capture("Eryndor-Menu.png")
+	game.profile.checkpoint={"stage":1,"progress":5}
+	game.unlocked=1;game.show_menu()
+	await capture("Eryndor-Menu-Campanha.png")
+	game.show_chapters()
+	await capture("Eryndor-Capitulos.png")
+	game.show_settings()
+	await capture("Eryndor-Ajustes.png")
+	game.profile.checkpoint={};game.unlocked=0
 	game.show_wardrobe()
 	await capture("Eryndor-Arsenal.png")
 	game.set_process(false)
@@ -61,6 +73,7 @@ func run() -> void:
 	game.start_enemy_attack(game.enemies[1],center)
 	game.update_hud()
 	await capture("Eryndor-Combate.png")
+	await capture("Eryndor-Interface.png")
 	game.team[0].node.position=center+Vector3(1.8,0,1.0)
 	game.hurt_ally(game.team[0],999)
 	for j in range(18):P.soldier(game.team[0].node,.025,Vector3.ZERO,false,-1,true)
