@@ -1,13 +1,13 @@
 # ERYNDOR — Primeiro Contato
-**Versão 0.8.1 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 0.9.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
 Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate tático com mira independente nos dois analógicos do celular e no mouse do PC. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final ou vozes; animações procedurais articuladas).
 
 ## Como jogar
 - **Android:** toque/arraste à esquerda para movimentar. Pressione em qualquer região livre à direita para disparar continuamente, arrastando o mesmo dedo para girar a mira sem soltar. Os dois analógicos são independentes: ande para um lado enquanto atira para outro. Ao soltar o toque direito, os tiros param. Cinco botões compactos no rodapé: recarga, lâmina, granada, campo e impulso. Munição no topo, apenas como indicador.
-- **Windows:** WASD/setas, mouse para mirar, clique esquerdo para disparar, R para recarregar, Espaço ou mouse direito para lâmina, Q para alternar ordens da equipe, E para socorrer, G para granada, C para campo cinético, Shift para impulso, Esc para pausar.
+- **Windows:** WASD/setas, mouse para mirar, clique esquerdo para disparar, R para recarregar, Espaço ou mouse direito para lâmina, Q para alternar ordens da equipe, E para interagir/conversar/socorrer, G para granada, C para campo cinético, Shift para impulso, Esc para pausar.
 - Siga o marcador turquesa, explore rotas alternativas e elimine as ameaças dos setores. O botão MAPA (M no Windows) mostra o mapa tático e a rota recomendada. Salas opcionais guardam suprimentos, inimigos e registros de exploração. Caixas recuperam munição, integridade e armadura.
-- Combate: a mira mostra a trajetória desobstruída; marcadores confirmam acertos. No celular, o analógico direito determina a mira sem assistência automática; o esquerdo só movimenta durante o disparo. Ordens de equipe: FORMAR, DEFENDER (segurar posição), FOCAR (concentrar fogo). Aproxime-se de aliado caído e toque SOCORRER.
+- Combate: a mira mostra a trajetória desobstruída; marcadores confirmam acertos. No celular, o analógico direito determina a mira sem assistência automática; o esquerdo só movimenta durante o disparo. Ordens de equipe: FORMAR, DEFENDER (segurar posição), FOCAR (concentrar fogo). Aproxime-se de aliado caído e toque SOCORRER. Em segurança, o mesmo botão conversa com aliados próximos; perto de um achado, exibe MAPEAR, EXAMINAR, COLETAR, REPARAR ou TRATAR. MAPA → DIÁRIO reúne os registros do capítulo.
 - Arsenal: escolha o membro, arraste o modelo para girar 360°, aproxime/afaste com +/− e use os botões frente/costas. Personalize corpo, pele, cabelo, capacete, uniforme, cores, ombros, mochila e acessórios de arma (Darian, Brek e Galen). O uniforme de Darian altera velocidade e armadura; armas alteram dano, alcance, cadência, capacidade e recarga. O equipamento é salvo.
 - Campanha: Kareth → Veldran → nave abandonada. Prólogo e interlúdios com as artes originais do Livro I; glossário aberto por progresso. Veldran exige derrotar a rainha e colocar duas cargas. A identidade do androide permanece um mistério.
 - Nova campanha no menu principal: confirme o reinício e mantenha as personalizações. Uma campanha anterior fica disponível para restaurar. Checkpoints gravados localmente. Jogável sem conexão, sem login online obrigatório.
@@ -25,6 +25,12 @@ Cada push na branch main testa o jogo, gera APK e Windows, exporta o conteúdo P
 O APK 0.2.0, que já consultava as releases públicas via API, recebe 0.3.0 pelo mecanismo anterior. O conteúdo 0.3.0 também verifica o novo manifesto em segundo plano quando executado por um launcher anterior; a atualização é aplicada na próxima abertura do app. O APK 0.1.0 anterior à publicação do repositório ainda exige seu token de leitura opcional para obter o primeiro patch; o bootstrap original não pode ser modificado sem instalar outro APK. Nunca compartilhe token no chat nem o inclua no código.
 
 O launcher integrado permanece estável; atualizações de motor ou ABI exigem um instalador novo. Os testes automatizados verificam o cache legado, recusa de hash/tamanho/ABI incorretos, recuperação de pack corrompido, instalação real de um PCK e preservação do perfil. Depois de publicar, o CI consulta o manifesto e baixa o pack público sem credenciais.
+
+### 0.9.0 · Diálogos e investigação de campo
+- 39 conversas de chegada, 12 debriefings de objetivos, 11 conversas opcionais individuais e 24 descobertas ambientais nas três fases. Mais de 170 falas originais (texto no comunicador, sem dublagem); alertas e combate têm prioridade, conversas retomam durante deslocamento ou intervalos seguros.
+- O mesmo botão contextual de socorro também permite conversar, examinar equipamentos, coletar amostras, cartografar setores adjacentes e utilizar uma estação de reparo/primeiros socorros por capítulo. Encontrar um objeto não o consome automaticamente; reparos e medicina não são desperdiçados se já estiverem completos.
+- O mapa distingue áreas visitadas de áreas cartografadas e sinaliza achados conhecidos. Diário em MAPA → DIÁRIO, com registros, evidências e diálogos organizados em ordem de descoberta; o Arquivo do Universo preserva o conteúdo depois da missão.
+- Descobertas, cartografia, conversas desbloqueadas e checkpoints persistem. Campanha, chefes, eventos do Livro I, controles, câmera, equipamento, ondas e gráficos intactos. Os novos achados não são obrigatórios para completar capítulos.
 
 ### 0.8.1 · Analógicos independentes e HUD compacto
 - O toque direito ancora um analógico flutuante, disparando continuamente enquanto pressionado. Arraste para qualquer direção sem soltar; a posição absoluta do toque não aponta a arma. O esquerdo move independentemente. Ao soltar o direito, os tiros cessam.
@@ -79,4 +85,4 @@ O launcher integrado permanece estável; atualizações de motor ou ABI exigem u
 **Assinatura:** sem os secrets ERYNDOR_KEYSTORE_BASE64, ERYNDOR_KEY_ALIAS e ERYNDOR_KEY_PASSWORD, o CI gera APK debug com chave temporária. Atualizações de conteúdo continuam funcionando. Para substituição de APK sem desinstalar, configure uma chave estável antes de distribuir a versão definitiva. Nunca versione a chave privada.
 
 ## Próximas revisões
-Diálogos e interação ambiental; áudio, direção de arte e narrativa cinematográfica refinadas.
+Polimento de áudio, direção de arte, narrativa cinematográfica, acessibilidade e testes finais da 1.0.

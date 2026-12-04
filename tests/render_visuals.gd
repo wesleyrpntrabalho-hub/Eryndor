@@ -92,6 +92,22 @@ func run() -> void:
 	for j in range(12):P.soldier(game.actor,.016)
 	game.update_aim_display();game.update_hud()
 	await capture("Eryndor-Taticas.png")
+	game.start_stage(0)
+	game.set_process(false)
+	var sensor=game.world.story_objects[0]
+	game.actor.position=sensor.position+Vector3.RIGHT*1.5
+	game.track_camera(game.actor.position,1,true)
+	game.world.update_story_objects(game.actor.position)
+	game.update_story_radio(3.1)
+	game.update_hud()
+	await capture("Eryndor-Investigacao.png")
+	game.interact_context()
+	game.update_story_radio(3.1)
+	await capture("Eryndor-Conversa.png")
+	game.show_map()
+	await capture("Eryndor-Mapa-Exploracao.png")
+	game.show_mission_journal()
+	await capture("Eryndor-Diario.png")
 	game.set_process(true)
 	game.show_interlude(1)
 	game.cut_index=3

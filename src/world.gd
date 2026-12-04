@@ -1,12 +1,14 @@
 extends Node3D
 const M = preload("res://src/model.gd")
 const V = preload("res://src/visuals.gd")
+const FieldStory = preload("res://src/field_story.gd")
 var rng = RandomNumberGenerator.new()
 var barriers: Array = []
 var stage: int = 0
 var end_z: float = -110.0
 var landmarks: Array[Vector3] = []
 var resupplies: Array = []
+var story_objects: Array[Dictionary]=[]
 var beacon: Node3D
 var weather: Node3D
 var rain: GPUParticles3D
@@ -235,6 +237,7 @@ func build(which: int, _menu: bool = false) -> void:
 	var excluded: Array=[]
 	for s in resupplies:excluded.append(s.node)
 	V.batch_static(self,excluded)
+	build_story_objects()
 	beacon=Node3D.new()
 	add_child(beacon)
 	var ring=TorusMesh.new()
@@ -281,6 +284,76 @@ func boundary(c: Vector2i,side: Vector2i) -> void:
 
 # One real 2 m obstruction; its navigation, movement and ray bounds share the
 # same tile. Adjacent tiles remain open so allies and enemies can flank it.
+# Field evidence is placed separately from navigation and the existing supply
+# caches. These lightweight models remain independent so their indicators
+# can be turned off when an interaction has been completed.
+func build_story_objects() -> void:
+	for spec in FieldStory.OBJECTS[stage]:
+		var room=int(spec[1])
+		var p=nearest_open(room_position(room)+Vector3(-2.65,0,2.85),.35)
+		var kind:String=spec[2]
+		var node=Node3D.new()
+		node.position=p;add_child(node)
+		var steel=M.mat(Color("#475b61"),.43)
+		var casing=M.mat(Color("#24363c"),.30)
+		var accent=Color("#d9b67c")
+		if kind=="relay":accent=Color("#7ed3d7")
+		elif kind=="medical":accent=Color("#92d5ad")
+		elif kind=="repair":accent=Color("#95b8dd")
+		if kind=="sample":
+			M.bevel(node,Vector3(0,.20,0),Vector3(.87,.40,.77),steel)
+			M.tube(node,Vector3(0,.55,0),.24,.24,.52,M.mat(Color(.39,.62,.60,.38),.1,.15),16)
+			V.crag(node,Vector3(0,.53,0),Vector3(.17,.24,.18),M.mat(Color("#b3976b"),.04),3)
+			M.tube(node,Vector3(0,.83,0),.27,.27,.11,steel,16)
+		elif kind=="relay":
+			M.bevel(node,Vector3(0,.30,0),Vector3(.90,.60,.78),steel)
+			M.bevel(node,Vector3(0,.66,0),Vector3(.68,.16,.62),casing)
+			M.tube(node,Vector3(0,1.14,0),.035,.065,.86,steel,8)
+			M.ellipsoid(node,Vector3(0,1.58,0),Vector3(.09,.08,.09),M.mat(accent,0,.8),10)
+			for side in [-1,1]:M.box(node,Vector3(side*.28,.42,-.39),Vector3(.09,.26,.045),casing)
+		elif kind in ["repair","medical"]:
+			M.bevel(node,Vector3(0,.30,0),Vector3(1.02,.60,.82),casing)
+			M.bevel(node,Vector3(0,.61,0),Vector3(1.05,.13,.85),steel)
+			for side in [-1,1]:M.box(node,Vector3(side*.33,.32,-.43),Vector3(.10,.57,.045),M.mat(accent,.25))
+			M.box(node,Vector3(0,.69,0),Vector3(.37,.025,.09),M.mat(accent,.1,.35))
+			if kind=="medical":M.box(node,Vector3(0,.70,0),Vector3(.09,.025,.37),M.mat(accent,.1,.35))
+		else:
+			M.bevel(node,Vector3(0,.31,0),Vector3(.86,.62,.77),steel)
+			var screen=M.bevel(node,Vector3(0,.70,-.06),Vector3(.68,.11,.49),casing)
+			screen.rotation.x=-.24
+			M.box(node,Vector3(0,.77,-.06),Vector3(.50,.035,.27),M.mat(accent,0,.5))
+		var light=M.box(node,Vector3(0,.45,-.445),Vector3(.18,.055,.025),M.mat(accent,0,.9))
+		var ring=TorusMesh.new();ring.inner_radius=.78;ring.outer_radius=.88;ring.rings=24;ring.ring_segments=6
+		var marker=M.shape(node,ring,Vector3.UP*.045,M.mat(Color(accent,.72),0,.65))
+		marker.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var tag=Label3D.new()
+		tag.position=Vector3(0,1.84 if kind=="relay" else 1.32,0)
+		tag.billboard=BaseMaterial3D.BILLBOARD_ENABLED;tag.font_size=27;tag.pixel_size=.017;tag.outline_size=7
+		tag.modulate=accent;tag.text=str(spec[3]);tag.visible=false
+		node.add_child(tag)
+		story_objects.append({"key":str(spec[0]),"room":room,"kind":kind,"title":spec[3],"text":spec[4],"lines":spec[5],"position":p,"node":node,"marker":marker,"tag":tag,"light":light,"used":false})
+
+func nearby_story_object(p: Vector3,max_distance: float=2.75) -> Dictionary:
+	var found: Dictionary={}
+	var best=max_distance
+	for item in story_objects:
+		if item.used:continue
+		var d=p.distance_to(item.position)
+		if d<best and line_clear(p,item.position,.05):
+			best=d;found=item
+	return found
+
+func mark_story_used(key: String) -> void:
+	for item in story_objects:
+		if item.key!=key:continue
+		item.used=true;item.marker.hide();item.tag.hide()
+		item.light.material_override=M.mat(Color("#405455"),.10)
+		return
+
+func update_story_objects(p: Vector3) -> void:
+	for item in story_objects:
+		item.tag.visible=not item.used and p.distance_squared_to(item.position)<64.0
+
 func decorate_cover(p: Vector3) -> void:
 	var color=[Color("#536255"),Color("#635363"),Color("#526a76")][stage]
 	var trim=[Color("#9aab8d"),Color("#b29a85"),Color("#92bbbf")][stage]

@@ -6,7 +6,8 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "0.8.1"
+const VERSION = "0.9.0"
+const FieldStory = preload("res://src/field_story.gd")
 const Pose = preload("res://src/pose.gd")
 const Combat = preload("res://src/combat_math.gd")
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
@@ -111,6 +112,15 @@ var charge_nodes: Array = []
 var checkpoint: Dictionary = {}
 var visited_rooms: Array = []
 var recorded_rooms: Array = []
+var inspected_objects: Array=[]
+var surveyed_rooms: Array=[]
+var dialogue_seen: Array=[]
+var dialogue_queue: Array[String]=[]
+var dialogue_line=""
+var dialogue_left=0.0
+var dialogue_total=0.0
+var dialogue_hold=0.0
+var dialogue_last_hint=""
 var cleared_optional: Array = []
 var side_active=false
 var side_room=-1
@@ -232,6 +242,7 @@ func reset_world() -> void:
 	effects.clear()
 	projectiles.clear()
 	grenades.clear()
+	dialogue_queue.clear();dialogue_line="";dialogue_left=0.0;dialogue_total=0.0;dialogue_hold=0.0;dialogue_last_hint=""
 	team.clear()
 	charge_nodes.clear()
 	world = null
@@ -599,11 +610,7 @@ func show_codex() -> void:
 		text_label(list,CREW[i].to_upper(),19,Color("#8ed9d0"))
 		text_label(list,ROLES[i],17)
 	if not profile.journal.is_empty():
-		text_label(list,"REGISTROS DE EXPLORAÇÃO",23,Color("#e6c17f"))
-		for record in profile.journal.values():
-			if record is Dictionary:
-				text_label(list,str(record.get("title","Registro")).to_upper(),18,Color("#8ed9d0"))
-				text_label(list,str(record.get("text","")),17)
+		append_journal_records(list,-1)
 	button(v,"VOLTAR",show_menu)
 func show_settings() -> void:
 	mode="settings"
@@ -710,7 +717,7 @@ func init_hud() -> void:
 	var order_row=HBoxContainer.new();line.add_child(order_row)
 	order_button=button(order_row,"ORDEM: FORMAR",cycle_squad_order,false,33)
 	order_button.add_theme_font_size_override("font_size",14);order_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	assist_button=button(order_row,"SOCORRER",assist_teammate,false,33)
+	assist_button=button(order_row,"INTERAGIR",interact_context,false,33)
 	assist_button.add_theme_font_size_override("font_size",14)
 	assist_button.disabled=true
 	hud_buttons.append(order_button);hud_buttons.append(assist_button)
@@ -783,6 +790,7 @@ func start_stage(which: int, restore: bool = false) -> void:
 	field_ring.hide();boost_ring.hide()
 	stage_progress=0;wave_active=false;wave_round=0;wave_limit=0;reinforcement_delay=-1;campaign_kills=0;squad_hp=100;queen_injured=false;blast_timer=0;charges=[]
 	visited_rooms=[0];recorded_rooms=[];cleared_optional=[];side_active=false;side_room=-1;last_room=-2
+	inspected_objects=[];surveyed_rooms=[];dialogue_seen=[]
 	aim=Vector3(0,0,-1);mouse_fire=false;mouse_seen=false
 	directional_input=false;aim_distance=float(weapon.range)*.82;aim_target={};recoil=0;movement_amount=0
 	formation_heading=aim;squad_order=0;hold_position=world.start_pos;combat_radio_cd=0
@@ -846,9 +854,23 @@ func start_stage(which: int, restore: bool = false) -> void:
 			grenade_stock=clampi(int(cp.get("grenades",3)),0,GRENADE_MAX)
 			field_cd=clampf(float(cp.get("field_cd",0)),0,FIELD_COOLDOWN)
 			boost_cd=clampf(float(cp.get("boost_cd",0)),0,BOOST_COOLDOWN)
+			if cp.get("inspected_objects") is Array:inspected_objects=cp.inspected_objects.duplicate()
+			if cp.get("surveyed_rooms") is Array:surveyed_rooms=cp.surveyed_rooms.duplicate()
+			if cp.get("dialogue_seen") is Array:dialogue_seen=cp.dialogue_seen.duplicate()
+			else:
+				# A player resuming an earlier version should not receive obsolete
+				# conversations for sectors already completed.
+				if stage_progress>0:dialogue_seen.append("arrive:0")
+				for j in range(stage_progress):
+					dialogue_seen.append("arrive:%d"%int(world.objective_rooms[j]))
+				for milestone in FieldStory.AFTER[active_stage]:
+					if int(milestone)<=stage_progress:dialogue_seen.append("after:%d"%int(milestone))
+	for key in inspected_objects:world.mark_story_used(str(key))
+	world.update_story_objects(actor.position)
 	init_hud()
 	mode="play"
 	track_camera(actor.position,1,true)
+	if stage_progress==0 and world.room_at(actor.position)==0:queue_arrival(0)
 	save_checkpoint()
 	var begin=["COMUNICADOR · Alerta de tempestade de deterioração. Retornem à instalação imediatamente.","GALEN · A colônia Arken está ameaçada. Desçam até o ninho e eliminem a origem dos ataques.","TOREN · Sensores detectaram a estrutura. Não há sinal de socorro. Mantenham a formação."][active_stage]
 	hint.text=begin
@@ -857,7 +879,7 @@ func save_checkpoint() -> void:
 	var used: Array=[]
 	for i in world.resupplies.size():
 		if world.resupplies[i].taken:used.append(i)
-	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":3,"elapsed":elapsed,"kills":campaign_kills,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used,"grenades":grenade_stock,"field_cd":field_cd,"boost_cd":boost_cd}
+	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":3,"elapsed":elapsed,"kills":campaign_kills,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used,"grenades":grenade_stock,"field_cd":field_cd,"boost_cd":boost_cd,"inspected_objects":inspected_objects.duplicate(),"surveyed_rooms":surveyed_rooms.duplicate(),"dialogue_seen":dialogue_seen.duplicate()}
 	save_profile()
 
 func target_point() -> Vector3:
@@ -870,10 +892,13 @@ func update_exploration() -> void:
 	if id<0:return
 	if id!=last_room:
 		last_room=id
+		var changed=false
 		if id not in visited_rooms:
 			visited_rooms.append(id)
 			hint.text="SETOR DESCOBERTO  ·  "+world.room_name(id)
-			save_checkpoint()
+			changed=true
+		if queue_arrival(id):changed=true
+		if changed:save_checkpoint()
 	var room=world.rooms[id]
 	if not wave_active and not side_active and id in world.optional_rooms and id not in cleared_optional and actor.position.distance_to(world.room_position(id))<4.0:
 		side_active=true;side_room=id
@@ -882,7 +907,7 @@ func update_exploration() -> void:
 		hint.text="AMEAÇA SECUNDÁRIA  ·  "+world.room_name(id)
 	if id in world.optional_rooms and id not in recorded_rooms and room.has("terminal") and actor.position.distance_to(room.terminal)<2.0:
 		recorded_rooms.append(id)
-		profile.journal["%d:%d"%[active_stage,id]]={"title":room.name,"text":room.log}
+		profile.journal["%d:%d"%[active_stage,id]]=make_journal_entry(room.name,room.log,"evidence")
 		hint.text="REGISTRO RECUPERADO  ·  "+str(room.name)+" — Consulte o Arquivo do Universo."
 		save_checkpoint()
 
@@ -898,15 +923,64 @@ func show_map() -> void:
 	var map=MapView.new()
 	map.anchor_left=.04;map.anchor_top=.18;map.anchor_right=.96;map.anchor_bottom=.73
 	map_panel.add_child(map)
-	map.configure(world,visited_rooms,actor.position,target_point())
+	map.configure(world,visited_rooms,actor.position,target_point(),surveyed_rooms)
 	var footer=layout(map_panel,.045,.745,.955,.98)
 	text_label(footer,"LOCAL: "+world.room_name(world.room_at(actor.position)),18,Color("#a2d8cf"))
 	text_label(footer,"DESTINO: "+world.room_name(world.room_at(target_point())),17,Color("#e1bc72"))
-	text_label(footer,"● Você    ◯ Objetivo    ? Área não visitada
-Linha turquesa: caminho recomendado",13,Color("#adc1c7"))
-	button(footer,"VOLTAR À MISSÃO",func():
+	text_label(footer,"● Você    ◯ Objetivo    ? Desconhecido    R Cartografado
+♦ Achado opcional    Linha turquesa: próximo caminho",12,Color("#adc1c7"))
+	var map_actions=HBoxContainer.new();footer.add_child(map_actions)
+	var journal_button=button(map_actions,"DIÁRIO",show_mission_journal,false,46)
+	journal_button.add_theme_font_size_override("font_size",16)
+	journal_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var resume_button=button(map_actions,"VOLTAR À MISSÃO",func():
 		mode="play";map_panel.queue_free()
-	,true,50)
+	,true,46)
+	resume_button.add_theme_font_size_override("font_size",16)
+	resume_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+
+func make_journal_entry(title: String,message: String,kind: String) -> Dictionary:
+	# JSON may reorder dictionary keys on disk; preserve actual discovery order.
+	var sequence=0
+	for record in profile.journal.values():
+		if record is Dictionary:sequence=maxi(sequence,int(record.get("sequence",0)))
+	return {"title":title,"text":message,"kind":kind,"stage":active_stage,"sequence":sequence+1}
+
+func append_journal_records(list: Control,chapter: int=-1) -> void:
+	for kind in ["evidence","dialogue"]:
+		var records: Array=[]
+		for key in profile.journal:
+			var record=profile.journal[key]
+			if not record is Dictionary or str(record.get("kind","evidence"))!=kind:continue
+			var entry_stage=int(record.get("stage",int(str(key).get_slice(":",0))))
+			if chapter>=0 and entry_stage!=chapter:continue
+			var entry=record.duplicate();entry.stage=entry_stage
+			records.append(entry)
+		if records.is_empty():continue
+		records.sort_custom(func(a,b):
+			return int(a.stage)<int(b.stage) if int(a.stage)!=int(b.stage) else int(a.get("sequence",0))<int(b.get("sequence",0))
+		)
+		text_label(list,"REGISTROS DE EXPLORAÇÃO" if kind=="evidence" else "CONVERSAS DA EQUIPE",23,Color("#e6c17f"))
+		for record in records:
+			text_label(list,str(record.get("title","Registro")).to_upper(),17,Color("#8ed9d0"))
+			text_label(list,str(record.get("text","")),16,Color("#c5d4d6"))
+
+func show_mission_journal() -> void:
+	if mode!="map" or not is_instance_valid(map_panel):return
+	mode="journal";map_panel.hide()
+	var p=panel(ui,.035,.055,.965,.945,Vector4.ZERO,.98)
+	p.mouse_filter=Control.MOUSE_FILTER_STOP
+	var v=layout(p,0,0,1,1,Vector4(17,16,-17,-16))
+	text_label(v,"DIÁRIO DA MISSÃO",28,Color("#dfeee8"))
+	text_label(v,"%s  ·  %d/%d achados investigados"%[TITLES[active_stage],inspected_objects.size(),world.story_objects.size()],14,Color("#a2d8cf"))
+	var scroll=ScrollContainer.new();scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;v.add_child(scroll)
+	var list=VBoxContainer.new();list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;list.add_theme_constant_override("separation",12);scroll.add_child(list)
+	append_journal_records(list,active_stage)
+	if list.get_child_count()==0:text_label(list,"Ainda não há registros neste capítulo. Explore e converse com a equipe.",17)
+	button(v,"VOLTAR AO MAPA",func():
+		p.queue_free();map_panel.show();mode="map"
+	,true,48)
 
 func objective_text() -> String:
 	if active_stage==1 and queen_injured and charges.size()<2: return "Neris ferida! Instale as duas cargas (%d/2)"%charges.size()
@@ -923,7 +997,9 @@ func update_hud() -> void:
 		for t in team:
 			names.append(CREW[t.id].get_slice(" ",0)+(" !" if t.injured else (" ↓" if t.down else " %d%%"%int(t.hp))))
 		squad_label.text="  ·  ".join(names)
-		assist_button.disabled=nearby_downed().is_empty()
+		var action=get_context_action()
+		assist_button.text=action.text
+		assist_button.disabled=not action.enabled
 		order_button.text="ORDEM: "+ORDERS[squad_order]
 	if is_instance_valid(grenade_button):
 		grenade_button.text="GRANADA\n%d"%grenade_stock
@@ -1040,7 +1116,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_ESCAPE:pause_game()
 		if event.keycode==KEY_M:show_map()
 		if event.keycode==KEY_Q:cycle_squad_order()
-		if event.keycode==KEY_E:assist_teammate()
+		if event.keycode==KEY_E:interact_context()
 		if event.keycode==KEY_G:throw_grenade()
 		if event.keycode==KEY_C:activate_field()
 		if event.keycode==KEY_SHIFT:activate_boost()
@@ -1149,6 +1225,7 @@ func _process(delta: float) -> void:
 	update_aim_display()
 	world.tick(actor.position,target_point(),delta)
 	update_exploration()
+	world.update_story_objects(actor.position)
 	update_team(delta)
 	update_enemies(delta)
 	update_projectiles(delta)
@@ -1156,6 +1233,7 @@ func _process(delta: float) -> void:
 	update_effects(delta)
 	update_mission(delta)
 	if mode=="play":
+		update_story_radio(delta)
 		update_hud()
 		if hp<=0 or squad_hp<=0: mission_failed()
 func actor_move(from: Vector3,to: Vector3) -> Vector3:
@@ -1428,6 +1506,117 @@ func radio(message: String,urgent: bool=false) -> void:
 	if combat_radio_cd>0 and not urgent:return
 	if is_instance_valid(hint):hint.text=message
 	combat_radio_cd=4.5
+
+# Story dialogue runs on the existing non-interactive communicator. Combat
+# messages always take precedence, and the entire transcript is archived.
+func queue_story_dialogue(key: String,lines: Array,title: String,priority: bool=false) -> bool:
+	if key in dialogue_seen or lines.is_empty():return false
+	dialogue_seen.append(key)
+	if priority:
+		# An explicitly requested exchange comes before background chatter.
+		if not dialogue_line.is_empty() and dialogue_left>0 and dialogue_total-dialogue_left<2.3:
+			dialogue_queue.append(dialogue_line)
+		dialogue_line="";dialogue_left=0.0;dialogue_total=0.0
+		for i in range(lines.size()-1,-1,-1):
+			dialogue_queue.push_front(str(lines[i][0])+" · "+str(lines[i][1]))
+	else:
+		for line in lines:dialogue_queue.append(str(line[0])+" · "+str(line[1]))
+	profile.journal["talk:%d:%s"%[active_stage,key]]=make_journal_entry(title,FieldStory.transcript(lines),"dialogue")
+	return true
+
+func queue_arrival(id: int) -> bool:
+	if not FieldStory.ARRIVAL[active_stage].has(id):return false
+	return queue_story_dialogue("arrive:%d"%id,FieldStory.ARRIVAL[active_stage][id],world.room_name(id))
+
+func update_story_radio(delta: float) -> void:
+	if not is_instance_valid(hint):return
+	# All warnings and discoveries already write to hint.text. Detect them
+	# without changing their semantics, postpone a cut-off line and hold it.
+	if hint.text!=dialogue_last_hint:
+		if not dialogue_line.is_empty() and dialogue_left>0 and dialogue_total-dialogue_left<2.3:
+			dialogue_queue.push_front(dialogue_line)
+		dialogue_line="";dialogue_left=0.0;dialogue_total=0.0
+		dialogue_last_hint=hint.text;dialogue_hold=3.0
+	dialogue_hold=maxf(0.0,dialogue_hold-delta)
+	# Quiet breaks between waves are also useful for short conversations.
+	# The next enemy warning interrupts the line, never the other way around.
+	var safe_break=not wave_active and not side_active or reinforcement_delay>2.0
+	if not safe_break or not enemies.is_empty() or dialogue_hold>0:return
+	if dialogue_left>0:
+		dialogue_left=maxf(0.0,dialogue_left-delta)
+		if dialogue_left>0:return
+		dialogue_line=""
+	while not dialogue_queue.is_empty():
+		var line:String=dialogue_queue.pop_front()
+		# Story-specific injury in Veldran is permanent for the chapter.
+		var engineer=ally_record(3)
+		if line.begins_with("NERIS · ") and not engineer.is_empty() and engineer.injured:continue
+		dialogue_line=line
+		dialogue_left=clampf(1.7+float(line.length())*.042,3.0,6.4)
+		dialogue_total=dialogue_left
+		hint.text=line;dialogue_last_hint=line
+		break
+
+func nearby_conversation() -> Dictionary:
+	var best=2.65
+	var result: Dictionary={}
+	if wave_active or side_active or not enemies.is_empty():return result
+	for t in team:
+		if t.down or t.injured or not FieldStory.CREW_TALK[active_stage].has(t.id) or ("crew:%d"%int(t.id)) in dialogue_seen:continue
+		var distance=actor.position.distance_to(t.node.position)
+		if distance<best and world.line_clear(actor.position,t.node.position,.1):
+			best=distance;result=t
+	return result
+
+func get_context_action() -> Dictionary:
+	if not is_instance_valid(actor) or not is_instance_valid(world):return {"text":"INTERAGIR","enabled":false}
+	if not nearby_downed().is_empty():return {"text":"SOCORRER","enabled":true}
+	var item=world.nearby_story_object(actor.position)
+	if item.is_empty():
+		return {"text":"CONVERSAR","enabled":true} if not nearby_conversation().is_empty() else {"text":"INTERAGIR","enabled":false}
+	var label={"relay":"MAPEAR","repair":"REPARAR","medical":"TRATAR","sample":"COLETAR","inspect":"EXAMINAR"}.get(item.kind,"EXAMINAR")
+	return {"text":label,"enabled":true}
+
+func interact_context() -> void:
+	if mode!="play":return
+	if not nearby_downed().is_empty():
+		assist_teammate();return
+	var item=world.nearby_story_object(actor.position)
+	if item.is_empty():
+		var mate=nearby_conversation()
+		if not mate.is_empty():
+			var name=CREW[mate.id].get_slice(" ",0)
+			queue_story_dialogue("crew:%d"%int(mate.id),FieldStory.CREW_TALK[active_stage][mate.id],"Conversa com "+name,true)
+			radio("CONVERSA · "+name,true);save_checkpoint();update_hud()
+		return
+	if item.kind=="repair" and shield>=max_shield-.01:
+		radio("BLINDAGEM COMPLETA · estojo preservado para quando necessário.",true);return
+	if item.kind=="medical" and hp>=99.99:
+		radio("INTEGRIDADE COMPLETA · material preservado para quando necessário.",true);return
+	var title=str(item.title)
+	var message="REGISTRO RECUPERADO · "+title
+	var lines:Array=item.lines.duplicate(true)
+	if item.kind=="relay":
+		var added=0
+		for link in world.room_links:
+			var other=-1
+			if int(link[0])==int(item.room):other=int(link[1])
+			elif int(link[1])==int(item.room):other=int(link[0])
+			if other>=0 and other not in visited_rooms and other not in surveyed_rooms:
+				surveyed_rooms.append(other);added+=1
+		message="MAPA ATUALIZADO · %d setores adjacentes cartografados."%added
+	elif item.kind=="repair":
+		shield=minf(max_shield,shield+22.0);message="REPARO DE CAMPO · blindagem parcialmente restaurada."
+		var engineer=ally_record(3)
+		if not engineer.is_empty() and engineer.injured:lines=[["DARIAN","Reforcei a blindagem com as ferramentas disponíveis."]]
+	elif item.kind=="medical":
+		hp=minf(100,hp+15.0);message="SUPORTE MÉDICO · integridade parcialmente restaurada."
+	inspected_objects.append(str(item.key))
+	world.mark_story_used(str(item.key))
+	profile.journal["object:%d:%s"%[active_stage,item.key]]=make_journal_entry(title,item.text,"evidence")
+	queue_story_dialogue("object:%s"%item.key,lines,"Inspeção · "+title,true)
+	Pose.trigger(actor,"order",.58);play_sound("confirm")
+	radio(message,true);save_checkpoint();update_hud()
 
 func refresh_squad_health() -> void:
 	var sum=0.0
@@ -1881,6 +2070,8 @@ func update_mission(delta: float) -> void:
 		else:
 			wave_active=false
 			stage_progress+=1
+			if FieldStory.AFTER[active_stage].has(stage_progress):
+				queue_story_dialogue("after:%d"%stage_progress,FieldStory.AFTER[active_stage][stage_progress],"Após "+world.room_name(world.objective_rooms[stage_progress-1]))
 			save_checkpoint()
 			hint.text="Setor seguro · reagrupe-se e siga para o próximo sinal." if stage_progress<total else "Setor seguro · avance até a extração."
 	if stage_progress<total and not wave_active and not side_active and actor.position.distance_to(target_point())<5.4 and world.room_at(actor.position)==world.objective_rooms[stage_progress]:
@@ -1907,7 +2098,7 @@ func pause_game() -> void:
 	button(v,"CONTINUAR",func():mode="play";pause_panel.queue_free(),true)
 	button(v,"REINICIAR CHECKPOINT",func():start_stage(active_stage,true))
 	button(v,"MENU PRINCIPAL",show_menu)
-	text_label(v,"Celular: analógico esquerdo anda; segure e arraste o direito para virar e atirar continuamente. PC: WASD, mouse, R, Espaço, G (granada), C (campo), Shift (impulso).",17)
+	text_label(v,"Celular: analógico esquerdo anda; segure e arraste o direito para virar e atirar continuamente. PC: WASD, mouse, R, Espaço, E (interagir/socorrer), G, C e Shift.",17)
 func mission_failed() -> void:
 	mode="failed"
 	clear_play_touches()
