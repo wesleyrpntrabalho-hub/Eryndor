@@ -15,10 +15,10 @@ const ATTACHMENTS = ["Mira holográfica","Óptica telescópica","Lanterna","Supr
 const SKIN_COLORS = ["#dabeaa","#c69b77","#ad7955","#986543","#704a35","#493129"]
 const VISOR_COLORS = ["#9dfbf2","#ffc16b","#a9fa96","#d6aaff","#ff7765","#e8f3fc"]
 const STATS = [
-	{"mag":30,"reserve":180,"damage":20,"delay":0.17,"spread":0.035,"pellets":1,"reload":1.5,"range":23.0},
-	{"mag":8,"reserve":64,"damage":19,"delay":0.56,"spread":0.22,"pellets":5,"reload":1.8,"range":13.0},
-	{"mag":40,"reserve":240,"damage":13,"delay":0.10,"spread":0.085,"pellets":1,"reload":1.35,"range":18.0},
-	{"mag":18,"reserve":108,"damage":36,"delay":0.33,"spread":0.014,"pellets":1,"reload":1.65,"range":29.0}
+	{"mag":30,"reserve":180,"damage":20,"delay":0.17,"spread":0.012,"pellets":1,"reload":1.5,"range":23.0},
+	{"mag":8,"reserve":64,"damage":19,"delay":0.56,"spread":0.155,"pellets":5,"reload":1.8,"range":13.0},
+	{"mag":40,"reserve":240,"damage":13,"delay":0.10,"spread":0.039,"pellets":1,"reload":1.35,"range":18.0},
+	{"mag":18,"reserve":108,"damage":36,"delay":0.33,"spread":0.006,"pellets":1,"reload":1.65,"range":29.0}
 ]
 static var materials: Dictionary = {}
 static var meshes: Dictionary = {}

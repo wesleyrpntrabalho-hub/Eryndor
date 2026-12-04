@@ -6,7 +6,8 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "0.5.0"
+const VERSION = "0.6.0"
+const Combat = preload("res://src/combat_math.gd")
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
 const ROLES = ["Força de Exploração e Combate","Suporte tático","Comandante","Engenharia","Medicina e biologia","Piloto e navegador","Logística e comunicações","Cronista","Registro e apoio"]
 const TITLES = ["KARETH · A TEMPESTADE","VELDRAN · O NINHO","A NAVE ABANDONADA"]
@@ -43,6 +44,25 @@ var actor: Node3D
 var actor_cfg: Dictionary
 var preview: Node3D
 var aim = Vector3(0,0,-1)
+var touch_aim=Vector3(0,0,-1)
+var touch_reach=14.0
+var touch_start_delay=0.0
+var touch_pending=false
+var aim_distance=14.0
+var mouse_seen=false
+var aim_target: Dictionary={}
+var recoil=0.0
+var movement_amount=0.0
+var formation_heading=Vector3(0,0,-1)
+var squad_order=0
+var hold_position=Vector3.ZERO
+var squad_label: Label
+var order_button: Button
+var assist_button: Button
+var combat_radio_cd=0.0
+var projectiles: Array=[]
+const ENEMY_NAMES=["Parasita","Skarv juvenil","Skarv adulto","Rainha","Organismo"]
+const ORDERS=["FORMAR","DEFENDER","FOCAR"]
 var hp: float = 100.0
 var shield: float = 70.0
 var max_shield: float = 70.0
@@ -112,6 +132,7 @@ var next_stage: int = 1
 var cut_index: int = 0
 var cut_pages: Array = []
 var audio: AudioStreamPlayer
+var impact_audio: AudioStreamPlayer
 var sound_cache: Dictionary = {}
 var hit_sounds: Array = []
 var last_fps_label = 0.0
@@ -124,6 +145,7 @@ func _ready() -> void:
 	audio = AudioStreamPlayer.new()
 	audio.volume_db = -13
 	add_child(audio)
+	impact_audio=AudioStreamPlayer.new();impact_audio.volume_db=-19;add_child(impact_audio)
 	create_sounds()
 	show_menu()
 	if not OS.has_feature("editor") and not get_tree().root.has_meta("eryndor_auto_update_checked") and not "--smoke" in OS.get_cmdline_user_args():
@@ -143,7 +165,7 @@ func default_profile() -> Dictionary:
 		people[i].skin=i%6
 		people[i].hair=i%4
 		people[i].build=i%3
-	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true,"journal":{},"campaign_backup":{}}
+	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true,"journal":{},"campaign_backup":{},"aim_assist":true}
 func load_profile() -> void:
 	profile = default_profile()
 	if FileAccess.file_exists("user://profile.json"):
@@ -187,6 +209,7 @@ func reset_world() -> void:
 	add_child(scene_world)
 	enemies.clear()
 	effects.clear()
+	projectiles.clear()
 	team.clear()
 	charge_nodes.clear()
 	world = null
@@ -567,8 +590,10 @@ func show_settings() -> void:
 	var p=panel(ui,.04,.09,.96,.9,Vector4.ZERO,.96)
 	var v=layout(p,0,0,1,1,Vector4(20,20,-20,-20))
 	text_label(v,"CONFIGURAÇÕES",30,Color("#def4ed"))
-	text_label(v,"Áudio e atualização do jogo",18,Color("#a4b8bc"))
+	text_label(v,"Controles, áudio e atualização do jogo",18,Color("#a4b8bc"))
 	button(v,"SOM: "+("LIGADO" if profile.sound else "DESLIGADO"),func(): profile.sound=not profile.sound; save_profile(); show_settings())
+	button(v,"MIRA AUXILIADA (TOQUE): "+("SIM" if profile.aim_assist else "NÃO"),func():profile.aim_assist=not profile.aim_assist;save_profile();show_settings(),false,46).add_theme_font_size_override("font_size",16)
+	text_label(v,"Auxílio leve somente na direção que você aponta. Não dispara sozinho.",14,Color("#a4b8bc"))
 	text_label(v,"ATUALIZAÇÕES AUTOMÁTICAS  ·  ATIVADAS",17,Color("#83c3ba"))
 	text_label(v,"O jogo procura novas versões ao abrir, baixa apenas o conteúdo necessário e mantém sua campanha e seus equipamentos.",17)
 	var running=Updater.installed_build()
@@ -646,6 +671,16 @@ func init_hud() -> void:
 	objective=text_label(v,"",17,Color("#c7dfd7"))
 	status=text_label(v,"",13,Color("#dbb876"))
 	squad_bar=bar(v,Color("#b59c62"),100,6)
+	var orders=panel(ui,.025,.20,.975,.271,Vector4.ZERO,.90)
+	var line=layout(orders,0,0,1,1,Vector4(9,4,-9,-4))
+	line.add_theme_constant_override("separation",1)
+	squad_label=text_label(line,"",12,Color("#98c6c5"),HORIZONTAL_ALIGNMENT_CENTER)
+	var order_row=HBoxContainer.new();line.add_child(order_row)
+	order_button=button(order_row,"ORDEM: FORMAR",cycle_squad_order,false,33)
+	order_button.add_theme_font_size_override("font_size",14);order_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	assist_button=button(order_row,"SOCORRER",assist_teammate,false,33)
+	assist_button.add_theme_font_size_override("font_size",14)
+	assist_button.disabled=true
 	var bottom=panel(ui,.025,.875,.975,.985,Vector4.ZERO,.88)
 	var br=HBoxContainer.new()
 	br.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -662,7 +697,7 @@ func init_hud() -> void:
 	hint=text_label(h,"",16,Color("#d8dfd3"),HORIZONTAL_ALIGNMENT_CENTER)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hint.offset_left=11;hint.offset_right=-11;hint.offset_top=7;hint.offset_bottom=-6
-	var boss_panel=panel(ui,.08,.20,.92,.26,Vector4.ZERO,.9)
+	var boss_panel=panel(ui,.08,.274,.92,.332,Vector4.ZERO,.9)
 	var bv=layout(boss_panel,0,0,1,1,Vector4(12,4,-12,-4))
 	text_label(bv,"RAINHA DO NINHO",14,Color("#e3b295"),HORIZONTAL_ALIGNMENT_CENTER)
 	boss_bar=bar(bv,Color("#cb7657"),100,10)
@@ -699,7 +734,9 @@ func start_stage(which: int, restore: bool = false) -> void:
 	reload_time=0;fire_cd=0;melee_cd=0;elapsed=0;flash_time=0;hits=0
 	stage_progress=0;wave_active=false;wave_round=0;wave_limit=0;reinforcement_delay=-1;campaign_kills=0;squad_hp=100;queen_injured=false;blast_timer=0;charges=[]
 	visited_rooms=[0];recorded_rooms=[];cleared_optional=[];side_active=false;side_room=-1;last_room=-2
-	aim=Vector3(0,0,-1);mouse_fire=false
+	aim=Vector3(0,0,-1);mouse_fire=false;mouse_seen=false
+	touch_aim=aim;touch_reach=14.0;touch_pending=false;touch_start_delay=0;aim_distance=14.0;aim_target={};recoil=0;movement_amount=0
+	formation_heading=aim;squad_order=0;hold_position=world.start_pos;combat_radio_cd=0
 	aiming_light=SpotLight3D.new()
 	aiming_light.spot_range=17
 	aiming_light.spot_angle=30
@@ -707,7 +744,9 @@ func start_stage(which: int, restore: bool = false) -> void:
 	aiming_light.light_color=Color("#c9e1e4")
 	aiming_light.shadow_enabled=false
 	scene_world.add_child(aiming_light)
-	aim_laser=M.box(scene_world,Vector3.ZERO,Vector3(.035,.025,5),M.mat(Color(.48,.9,.81,.55),0,1))
+	aim_laser=M.box(scene_world,Vector3.ZERO,Vector3(.039,.021,1),M.mat(Color(.48,.9,.81,.7),0,1))
+	aim_laser.visible=false
+	aim_laser.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var roster=[1,3,4] if active_stage==0 else [1,2,3,4]
 	for i in range(roster.size()):
 		var id=roster[i]
@@ -715,7 +754,13 @@ func start_stage(which: int, restore: bool = false) -> void:
 		V.contact(n,.68)
 		n.position=world.nearest_open(actor.position+Vector3((i%2*2-1)*1.4,0,2.0+i*.36))
 		scene_world.add_child(n)
-		team.append({"node":n,"id":id,"cd":0.0,"injured":false})
+		var tag=Label3D.new()
+		tag.position=Vector3(0,2.28,0);tag.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+		tag.font_size=30;tag.pixel_size=.015;tag.outline_size=7
+		tag.modulate=Color("#a2e5e3");tag.text=CREW[id].get_slice(" ",0)
+		n.add_child(tag)
+		var stats=M.STATS[int(profile.characters[id].weapon)]
+		team.append({"node":n,"id":id,"cd":0.0,"injured":false,"hp":100.0,"down":false,"mag":int(stats.mag),"reload":0.0,"support_cd":8.0,"tag":tag})
 	if restore:
 		var cp=profile.get("checkpoint",{})
 		if cp is Dictionary and int(cp.get("stage",-1))==active_stage:
@@ -792,7 +837,7 @@ func update_exploration() -> void:
 func show_map() -> void:
 	if mode!="play":return
 	mode="map"
-	touch.reset();mouse_fire=false
+	touch.reset();mouse_fire=false;touch_pending=false
 	map_panel=panel(ui,.035,.055,.965,.945,Vector4.ZERO,.98)
 	map_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	var header=layout(map_panel,.045,.030,.955,.18)
@@ -821,6 +866,13 @@ func update_hud() -> void:
 	if not is_instance_valid(objective):return
 	hp_bar.value=hp;armor_bar.value=shield
 	squad_bar.value=squad_hp
+	if is_instance_valid(squad_label):
+		var names=PackedStringArray()
+		for t in team:
+			names.append(CREW[t.id].get_slice(" ",0)+(" !" if t.injured else (" ↓" if t.down else " %d%%"%int(t.hp))))
+		squad_label.text="  ·  ".join(names)
+		assist_button.disabled=nearby_downed().is_empty()
+		order_button.text="ORDEM: "+ORDERS[squad_order]
 	ammo_label.text="%02d  /  %03d" %[ammo,reserve] if reload_time<=0 else "RECARREGANDO"
 	var total=world.objective_rooms.size()
 	objective.text="%d/%d  ·  "%[mini(stage_progress+1,total),total]+objective_text()
@@ -836,45 +888,98 @@ func update_hud() -> void:
 				boss_bar.get_parent().get_parent().show()
 				boss_bar.value=100*float(e.hp)/float(e.max_hp)
 	flash_rect.color.a=flash_time*.5
-func _unhandled_input(event: InputEvent) -> void:
+# Owned fingers retain control even if a drag/release crosses a HUD button.
+func _input(event: InputEvent) -> void:
 	if mode!="play" or not is_instance_valid(touch):return
-	if event is InputEventScreenTouch:
-		if event.pressed:
-			if event.position.x<get_viewport().get_visible_rect().size.x*.5 and touch.move_id<0:
-				touch.move_id=event.index;touch.move_origin=event.position
-			elif event.position.x>=get_viewport().get_visible_rect().size.x*.5 and touch.aim_id<0:
-				touch.aim_id=event.index;touch.aim_origin=event.position
-				var d=event.position-camera.unproject_position(actor.position+Vector3(0,.7,0))
-				if d.length()>14:
-					aim=Vector3(d.x,0,d.y*1.08).normalized()
+	if event is InputEventMouseButton and not OS.has_feature("mobile") and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
+		mouse_fire=false
+	if event is InputEventMouseMotion and not OS.has_feature("mobile"):
+		mouse_pos=event.position;mouse_seen=true
+	if event is InputEventScreenTouch and not event.pressed:
+		if event.index==touch.move_id:
+			touch.move_id=-1;touch.move_vector=Vector2.ZERO
+			get_viewport().set_input_as_handled()
+		if event.index==touch.aim_id:
+			if touch_pending:
+				resolve_aim(touch_aim,touch_reach,bool(profile.aim_assist))
 				fire_weapon()
-		else:
-			if event.index==touch.move_id:
-				touch.move_id=-1;touch.move_vector=Vector2.ZERO
-			if event.index==touch.aim_id:
-				touch.aim_id=-1;touch.aim_vector=Vector2.ZERO
+			touch_pending=false;touch_start_delay=0.0
+			touch.aim_id=-1;touch.aim_vector=Vector2.ZERO
+			get_viewport().set_input_as_handled()
 		touch.queue_redraw()
 	elif event is InputEventScreenDrag:
+		var owned=false
 		if event.index==touch.move_id:
-			touch.move_vector=((event.position-touch.move_origin)/64).limit_length(1)
+			touch.move_vector=((event.position-touch.move_origin)/64).limit_length(1);owned=true
 		if event.index==touch.aim_id:
-			touch.aim_vector=((event.position-touch.aim_origin)/59).limit_length(1)
-			var d=touch.aim_vector
-			if d.length()>.15: aim=Vector3(d.x,0,d.y*1.08).normalized()
+			touch.aim_vector=((event.position-touch.aim_origin)/55).limit_length(1);owned=true
+			if touch.aim_vector.length()>.13:
+				touch_aim=Combat.screen_direction(camera,actor.position+Vector3.UP*.9,touch.aim_vector.normalized())
+				touch_reach=float(weapon.range)*.82
+				touch_start_delay=0.0
+				resolve_aim(touch_aim,touch_reach,bool(profile.aim_assist))
+		if owned:
+			touch.queue_redraw();get_viewport().set_input_as_handled()
+
+func _notification(what: int) -> void:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode=="play" and is_instance_valid(touch):
+		touch.reset();mouse_fire=false;touch_pending=false
+
+func _unhandled_input(event: InputEvent) -> void:
+	if mode!="play" or not is_instance_valid(touch):return
+	if event is InputEventScreenTouch and event.pressed:
+		if event.position.x<get_viewport().get_visible_rect().size.x*.5 and touch.move_id<0:
+			touch.move_id=event.index;touch.move_origin=event.position;touch.move_vector=Vector2.ZERO
+		elif event.position.x>=get_viewport().get_visible_rect().size.x*.5 and touch.aim_id<0:
+			touch.aim_id=event.index;touch.aim_origin=event.position;touch.aim_vector=Vector2.ZERO
+			var diff=Combat.flat(Combat.screen_plane(camera,event.position,.9)-actor.position)
+			touch_aim=diff.normalized() if diff.length()>.35 else aim
+			touch_reach=clampf(diff.length(),1.0,float(weapon.range)*2)
+			resolve_aim(touch_aim,touch_reach,bool(profile.aim_assist))
+			touch_pending=true;touch_start_delay=.085
 		touch.queue_redraw()
-	elif event is InputEventMouseMotion:
-		mouse_pos=event.position
 	elif event is InputEventMouseButton and not OS.has_feature("mobile"):
 		if event.button_index==MOUSE_BUTTON_LEFT:
-			mouse_fire=event.pressed
-			mouse_pos=event.position
-		elif event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
-			melee()
+			mouse_fire=event.pressed;mouse_pos=event.position;mouse_seen=true
+			if event.pressed:
+				aim_at_mouse()
+				fire_weapon()
+		elif event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:melee()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode==KEY_R:reload_weapon()
 		if event.keycode==KEY_SPACE:melee()
 		if event.keycode==KEY_ESCAPE:pause_game()
 		if event.keycode==KEY_M:show_map()
+		if event.keycode==KEY_Q:cycle_squad_order()
+		if event.keycode==KEY_E:assist_teammate()
+
+func aim_at_mouse() -> void:
+	var diff=Combat.flat(Combat.screen_plane(camera,mouse_pos,.9)-actor.position)
+	if diff.length()>.25:resolve_aim(diff.normalized(),diff.length(),false)
+
+func resolve_aim(raw: Vector3,distance: float,assist: bool) -> void:
+	if raw.length_squared()<.001:return
+	aim=Combat.flat(raw).normalized()
+	aim_distance=clampf(distance,.8,float(weapon.range)*2)
+	if not assist:return
+	# A narrow cone of correction, only for visible nearby targets. Never fire
+	# automatically, switch to a rear enemy, or magnetize through a wall.
+	var best=INF;var selected: Dictionary={}
+	for e in enemies:
+		if e.dead or e.hp<=0:continue
+		var offset=Combat.flat(e.node.position-actor.position)
+		var dist=offset.length()
+		if dist<.2 or dist>float(weapon.range)+1.0:continue
+		var angle=aim.angle_to(offset.normalized())
+		if angle>deg_to_rad(8.0):continue
+		if not world.line_clear(actor.position,e.node.position,.03):continue
+		var score=angle+dist*.0012
+		if score<best:best=score;selected=e
+	if not selected.is_empty():
+		var offset=Combat.flat(selected.node.position-actor.position)
+		aim=offset.normalized()
+		aim_distance=offset.length()
+
 func _process(delta: float) -> void:
 	if mode=="wardrobe":
 		if preview_auto:set_preview_angle(preview_yaw+delta*.6);preview_auto=true
@@ -890,6 +995,9 @@ func _process(delta: float) -> void:
 	elapsed+=delta
 	fire_cd=maxf(0,fire_cd-delta);melee_cd=maxf(0,melee_cd-delta)
 	flash_time=maxf(0,flash_time-delta*2)
+	recoil=maxf(0,recoil-delta*3.2)
+	combat_radio_cd=maxf(0,combat_radio_cd-delta)
+	touch.hit_timer=maxf(0,touch.hit_timer-delta)
 	if reload_time>0:
 		reload_time-=delta
 		if reload_time<=0:
@@ -904,36 +1012,52 @@ func _process(delta: float) -> void:
 	var movement=Vector3(d.x,0,d.y).limit_length(1)
 	var speed=[5.8,5.0,5.4,6.5][int(actor_cfg.suit)]
 	var pos=actor.position
-	actor.position=world.move_pos(pos,pos+movement*speed*delta)
-	if mouse_fire:
-		var ray_origin=camera.project_ray_origin(mouse_pos)
-		var ray_normal=camera.project_ray_normal(mouse_pos)
-		if absf(ray_normal.y)>.001:
-			var target=ray_origin+ray_normal*(-ray_origin.y/ray_normal.y)
-			var diff=target-actor.position
-			diff.y=0
-			if diff.length()>.2:aim=diff.normalized()
-	elif touch.aim_id<0 and movement.length()>.15:
-		aim=movement.normalized()
+	actor.position=actor_move(pos,pos+movement*speed*delta)
+	track_camera(actor.position,delta)
+	movement_amount=movement.length()
+	if movement_amount>.15:formation_heading=movement.normalized()
+	if touch.aim_id>=0:resolve_aim(touch_aim,touch_reach,bool(profile.aim_assist))
+	elif mouse_seen and not OS.has_feature("mobile"):aim_at_mouse()
+	elif movement_amount>.15:
+		aim=movement.normalized();aim_distance=float(weapon.range)*.8
 	actor.rotation.y=atan2(-aim.x,-aim.z)
-	animate_walk(actor,elapsed,movement.length())
-	if touch.aim_id>=0 or mouse_fire or Input.is_physical_key_pressed(KEY_F):
-		fire_weapon()
+	animate_walk(actor,elapsed,movement_amount)
+	var gun=actor.get_node_or_null("Body/Gun")
+	if gun:gun.position.z=-.45+recoil*.075
+	if touch.aim_id>=0:
+		touch_start_delay=maxf(0.0,touch_start_delay-delta)
+		if touch_start_delay<=0:
+			touch_pending=false;fire_weapon()
+	elif mouse_fire or Input.is_physical_key_pressed(KEY_F):fire_weapon()
 	aiming_light.position=actor.position+Vector3(0,1.65,0)
 	aiming_light.look_at(aiming_light.position+aim*6+Vector3(0,-1.05,0),Vector3.UP)
-	aim_laser.position=actor.position+aim*2.6+Vector3(0,.08,0)
-	aim_laser.rotation.y=atan2(aim.x,aim.z)
-	aim_laser.visible=touch.aim_id>=0 or mouse_fire
-	track_camera(actor.position,delta)
+	update_aim_display()
 	world.tick(actor.position,target_point(),delta)
 	update_exploration()
 	update_team(delta)
 	update_enemies(delta)
+	update_projectiles(delta)
 	update_effects(delta)
 	update_mission(delta)
 	if mode=="play":
 		update_hud()
 		if hp<=0 or squad_hp<=0: mission_failed()
+func actor_move(from: Vector3,to: Vector3) -> Vector3:
+	var proposed=world.move_pos(from,to)
+	var step=Combat.flat(proposed-from)
+	# Slide along the creature body rather than walk through it. If surrounded,
+	# movement away or sideways is always allowed.
+	for e in enemies:
+		if e.dead:continue
+		var center:Vector3=e.node.position
+		var radius=.43+e.node.scale.x*.53
+		var old=Combat.flat(from-center)
+		var next=Combat.flat(from+step-center)
+		if old.length()>.025 and next.length()<radius and next.length()<old.length():
+			var outward=old.normalized()
+			step-=outward*minf(0.0,step.dot(outward))
+	return world.move_pos(from,from+step)
+
 func animate_walk(n: Node3D,t: float,m: float) -> void:
 	var body=n.get_node_or_null("Body")
 	if not is_instance_valid(body):return
@@ -947,53 +1071,141 @@ func reload_weapon() -> void:
 	if mode=="play" and reload_time<=0 and ammo<weapon.mag and reserve>0:
 		reload_time=weapon.reload
 		play_sound("reload")
+# Both HUD and live bullets use these same wall/monster intersection routines.
+func trace_ray(origin: Vector3,dir: Vector3,reach: float) -> Dictionary:
+	dir=Combat.flat(dir).normalized()
+	var wall=world.shot_limit(origin,dir,reach)
+	var nearest=wall
+	var chosen: Dictionary={}
+	for e in enemies:
+		if e.dead or e.hp<=0 or not is_instance_valid(e.node):continue
+		# Contact uses the actual oriented creature dimensions, including elites.
+		var dist=Combat.enemy_entry(origin,dir,e)
+		if dist<=nearest and world.line_clear(origin,origin+dir*dist,.0):
+			chosen=e;nearest=dist
+	return {"start":origin,"end":origin+dir*nearest,"enemy":chosen,"blocked":chosen.is_empty() and wall<reach-.03,"distance":nearest}
+
+func weapon_ray(n: Node3D,facing: Vector3,distance: float,reach: float,spread: float=0.0) -> Dictionary:
+	var muzzle_node=n.get_node_or_null("Body/Gun/Muzzle")
+	var muzzle: Vector3=muzzle_node.global_position if is_instance_valid(muzzle_node) else n.position+Vector3.UP*1.15+facing*.5
+	var center=Vector3(n.position.x,muzzle.y,n.position.z)
+	var prefix=Combat.flat(muzzle-center)
+	# The arm and barrel may extend around a corner or into a creature.
+	# Sweep from the body to the muzzle first, eliminating close-range blind spots.
+	if prefix.length()>.02:
+		var near=trace_ray(center,prefix.normalized(),prefix.length())
+		if near.blocked or not near.enemy.is_empty():return near
+	var target=center+facing*maxf(distance,.8)
+	var dir=Combat.flat(target-muzzle)
+	dir=dir.normalized() if dir.length()>.05 and dir.dot(facing)>.15 else facing
+	dir=dir.rotated(Vector3.UP,spread)
+	return trace_ray(muzzle,dir,reach)
+
+func update_aim_display() -> void:
+	var ray=weapon_ray(actor,aim,aim_distance,float(weapon.range))
+	aim_target=ray.enemy
+	var active=touch.aim_id>=0 or mouse_seen or Input.is_physical_key_pressed(KEY_F)
+	aim_laser.visible=active
+	if active:
+		var begin:Vector3=ray.start;var finish:Vector3=ray.end
+		var line=Combat.flat(finish-begin)
+		# Keep the sight near the cursor/thumb intent unless an enemy or wall
+		# stops it earlier. A shot can still travel farther if the path is open.
+		var intended=actor.position+aim*aim_distance
+		var showing_impact=true
+		if line.length()>.001:
+			var along=Combat.flat(intended-begin).dot(line.normalized())
+			if along>.25 and along<line.length():
+				finish=begin+line.normalized()*along;line=Combat.flat(finish-begin)
+				showing_impact=false
+		var color=Color("#91dcca") if not ray.enemy.is_empty() and showing_impact else (Color("#efac75") if ray.blocked and showing_impact else Color("#afccc8"))
+		aim_laser.position=(begin+finish)*.5;aim_laser.position.y=.115
+		aim_laser.scale.z=maxf(.025,line.length())
+		aim_laser.rotation.y=atan2(line.x,line.z)
+		aim_laser.material_override=M.mat(Color(color,.68),0,.75)
+		touch.reticle=camera.unproject_position(finish)
+		touch.reticle_color=color;touch.reticle_size=8.0+recoil*4.0
+	touch.reticle_visible=active
+	touch.queue_redraw()
+
 func fire_weapon() -> void:
 	if mode!="play" or fire_cd>0 or reload_time>0:return
 	if ammo<=0:
 		reload_weapon()
-		if reserve==0: hint.text="Sem munição. Use a lâmina térmica ou recolha suprimentos."
+		if reserve==0:hint.text="Sem munição. Use a lâmina térmica ou recolha suprimentos."
 		return
-	ammo-=1;fire_cd=weapon.delay
-	play_sound("shot")
-	for i in range(int(weapon.pellets)):
-		var dir=aim.rotated(Vector3.UP,rng.randf_range(-weapon.spread,weapon.spread))
-		shoot(actor.position+Vector3(0,1.12,0)+aim*.72,dir,float(weapon.range),float(weapon.damage),false)
-	muzzle_flash(actor.position+aim*1.15+Vector3(0,1.2,0))
-func shoot(origin: Vector3, dir: Vector3, reach: float, damage: float, ally: bool) -> void:
-	var chosen: Dictionary={}
-	var nearest=world.shot_limit(origin,dir,reach)
-	for e in enemies:
-		if not is_instance_valid(e.node) or e.hp<=0:continue
-		var offset=e.node.position-origin
-		offset.y=0
-		var along=offset.dot(dir)
-		if along<0 or along>nearest:continue
-		var radius=4.1 if e.kind==3 else (.63 if e.kind==0 else .78)
-		if (offset-dir*along).length()<radius:
-			chosen=e;nearest=along
-	var end=origin+dir*maxf(nearest,.04)
-	var beam=M.limb(scene_world,origin,end,.028 if ally else .045,M.mat(Color("#f4c477") if not ally else Color("#83d6ce"),0,2.0))
-	effects.append({"node":beam,"time":.085})
-	if not chosen.is_empty():
-		damage_enemy(chosen,damage)
-		sparks(end)
-func damage_enemy(e: Dictionary, damage: float) -> void:
+	actor.rotation.y=atan2(-aim.x,-aim.z)
+	ammo-=1;fire_cd=float(weapon.delay)
+	play_sound(["shot","shotgun","smg","carbine"][int(actor_cfg.weapon)])
+	var spread=float(weapon.spread)*(1+movement_amount*.32+recoil*.40)
+	var pellets=int(weapon.pellets)
+	var hit_any=false
+	for i in range(pellets):
+		var angle=0.0
+		if pellets>1:angle=0.0 if i==0 else (float((i+1)/2)/2.0)*spread*(-1 if i%2==1 else 1)
+		elif recoil>.12 or movement_amount>.15:angle=rng.randf_range(-spread,spread)
+		var ray=weapon_ray(actor,aim,aim_distance,float(weapon.range),angle)
+		var amount=float(weapon.damage)
+		if apply_shot(ray,amount,false,-1):hit_any=true
+	if hit_any:play_impact("confirm")
+	var muzzle=actor.get_node_or_null("Body/Gun/Muzzle")
+	if muzzle:
+		var start=Vector3(actor.position.x,muzzle.global_position.y,actor.position.z)
+		var offset=Combat.flat(muzzle.global_position-start)
+		var end=start+offset.normalized()*minf(offset.length(),world.shot_limit(start,offset.normalized(),offset.length()))
+		muzzle_flash(end)
+	recoil=minf(1.2,recoil+[.29,.72,.20,.40][int(actor_cfg.weapon)])
+
+func apply_shot(ray: Dictionary,damage: float,ally: bool,source: int=-1) -> bool:
+	var origin: Vector3=ray.start;var finish: Vector3=ray.end
+	var vec=finish-origin
+	if vec.length()>.02:
+		var beam=M.limb(scene_world,origin,finish,.022 if ally else .033,M.mat(Color("#f6cf91") if not ally else Color("#83d6ce"),0,1.65))
+		effects.append({"node":beam,"time":.055})
+	if not ray.enemy.is_empty() and ray.enemy.hp>0:
+		var e: Dictionary=ray.enemy
+		var rel=Combat.flat(finish-e.node.position).rotated(Vector3.UP,-e.node.rotation.y)
+		var critical=rel.z<-.48*e.node.scale.z and e.kind!=3
+		damage_enemy(e,damage*(1.18 if critical else 1.0),source)
+		sparks(finish,Color("#ffca78") if critical else Color("#b5e5a2"))
+		if not ally and is_instance_valid(touch):
+			touch.show_hit(camera.unproject_position(finish),e.dead,critical)
+		return true
+	if ray.blocked:sparks(finish,Color("#b8bdc2"))
+	return false
+
+func shoot(origin: Vector3,dir: Vector3,reach: float,damage: float,ally: bool) -> void:
+	apply_shot(trace_ray(origin,dir,reach),damage,ally)
+
+func damage_enemy(e: Dictionary, damage: float, source: int=-1) -> void:
+	if e.dead:return
 	if e.kind==3 and not queen_injured:damage*=.54
 	if e.kind==3 and queen_injured and charges.size()<2:damage*=.12
 	if e.kind==3 and charges.size()==2 and blast_timer>0:damage*=.35
 	e.hp-=damage
+	e.hit_time=.24;e.target_id=source;e.retarget=1.15
+	if e.kind!=3:
+		e.stagger=maxf(float(e.stagger),.11 if not e.elite else .05)
+		if e.state=="windup" and damage>=40 and not e.elite:
+			enemy_recover(e,.40)
+	if is_instance_valid(e.tag):
+		e.tag.visible=true;e.tag.text="%s  %d%%"%[ENEMY_NAMES[e.kind],maxi(0,int(100*e.hp/e.max_hp))]
 	if e.kind==3 and (not queen_injured or charges.size()<2 or blast_timer>0):e.hp=maxf(26,e.hp)
 	if e.kind==3 and e.hp<=e.max_hp*.55 and not queen_injured:
 		queen_injured=true
 		for t in team:
-			if t.id==3:t.injured=true
+			if t.id==3:
+				t.injured=true;t.tag.text="NERIS · FERIDA"
 		hint.text="Neris: minhas pernas!  ·  Brek: Precisamos das cargas. Eu distraio a rainha!"
 		create_charges()
 	if e.hp<=0:
 		hits+=1;campaign_kills+=1
+		clear_warning(e)
 		sparks(e.node.position+Vector3(0,.55,0),Color("#b97256"))
-		e.node.hide();e.node.queue_free()
+		e.tag.hide()
 		e["dead"]=true
+		# Brief collapse rather than enemies disappearing before the shot lands.
+		effects.append({"node":e.node,"time":.32,"sink":true})
 func melee() -> void:
 	if mode!="play" or melee_cd>0:return
 	melee_cd=.88
@@ -1028,53 +1240,185 @@ func update_effects(delta: float) -> void:
 				fx.velocity.y-=delta*9.0
 			if fx.has("expand"):
 				fx.node.scale*=1.0+float(fx.expand)*delta
+			if fx.has("sink"):
+				fx.node.position.y-=delta*1.8
+				fx.node.rotation.z+=delta*2.5
 		if effects[i].time<=0:
 			if is_instance_valid(effects[i].node):effects[i].node.queue_free()
 			effects.remove_at(i)
+func radio(message: String,urgent: bool=false) -> void:
+	if combat_radio_cd>0 and not urgent:return
+	if is_instance_valid(hint):hint.text=message
+	combat_radio_cd=4.5
+
+func refresh_squad_health() -> void:
+	var sum=0.0
+	for t in team:sum+=float(t.hp)
+	squad_hp=sum/maxi(1,team.size())
+
+func heal_squad(amount: float,final_group: bool=false) -> void:
+	for t in team:
+		if t.injured:continue
+		if final_group and t.down:
+			t.down=false;t.hp=30.0;t.node.rotation.z=0
+		elif not t.down:t.hp=minf(100,float(t.hp)+amount)
+	refresh_squad_health()
+
+func ally_record(id: int) -> Dictionary:
+	for t in team:
+		if t.id==id:return t
+	return {}
+
+func hurt_ally(t: Dictionary,damage: float) -> void:
+	if t.is_empty() or t.injured or t.down:return
+	t.hp=maxf(0,float(t.hp)-damage*(.72 if t.id<=2 else .83))
+	if t.hp<=0:
+		t.down=true;t.node.rotation.z=PI*.48
+		radio("%s: sem mobilidade! Darian, preciso de ajuda!"%CREW[t.id].get_slice(" ",0),true)
+	elif t.hp<30:radio("%s: integridade crítica!"%CREW[t.id].get_slice(" ",0))
+	refresh_squad_health()
+
+func nearby_downed() -> Dictionary:
+	var result: Dictionary={};var best=2.6
+	if not is_instance_valid(actor):return result
+	for t in team:
+		if not t.down or t.injured:continue
+		var dist=t.node.position.distance_to(actor.position)
+		if dist<best and world.line_clear(actor.position,t.node.position,.1):result=t;best=dist
+	return result
+
+func assist_teammate() -> void:
+	if mode!="play":return
+	var t=nearby_downed()
+	if t.is_empty():return
+	t.down=false;t.hp=35.0;t.node.rotation.z=0;t.support_cd=15.0
+	refresh_squad_health()
+	radio("DARIAN · "+CREW[t.id].get_slice(" ",0)+", de volta à formação!",true)
+
+func cycle_squad_order() -> void:
+	if mode!="play":return
+	squad_order=(squad_order+1)%ORDERS.size()
+	if squad_order==1:hold_position=actor.position
+	radio(["BREK · Reagrupando em formação.","BREK · Setor marcado. Protejam os pesquisadores.","GALEN / BREK · Concentrem fogo no alvo de Darian."][squad_order],true)
+	if is_instance_valid(order_button):order_button.text="ORDEM: "+ORDERS[squad_order]
+
+func combat_ally_target(t: Dictionary,reach: float) -> Dictionary:
+	var n: Node3D=t.node
+	var best: float=INF
+	var selected: Dictionary={}
+	var focus=aim_target
+	if squad_order==2 and not focus.is_empty() and not focus.dead and n.position.distance_to(focus.node.position)<reach and world.line_clear(n.position,focus.node.position,.08):
+		return focus
+	for e in enemies:
+		if e.dead:continue
+		var dist=n.position.distance_to(e.node.position)
+		if dist>reach:continue
+		if not world.line_clear(n.position,e.node.position,.06):continue
+		var score=dist
+		# Combatants intercept creatures approaching unarmed teammates.
+		for ally in team:
+			if ally.id>=3 and not ally.down and not ally.injured:
+				if e.node.position.distance_to(ally.node.position)<3.7:score-=3.0 if squad_order!=1 else 5.0
+		if e.state=="windup":score-=1.3
+		if score<best:best=score;selected=e
+	return selected
+
 func update_team(delta: float) -> void:
+	if squad_order==1 and actor.position.distance_to(hold_position)>13.0:
+		squad_order=0;radio("BREK · Distância excessiva. Voltando à formação.",true)
+	var anchor=hold_position if squad_order==1 else actor.position
+	var forward=formation_heading
+	var right=forward.cross(Vector3.UP).normalized()
 	for i in team.size():
 		var t=team[i]
-		var n:Node3D=t.node
-		if t.injured:
-			n.rotation.z=PI/2
+		var n: Node3D=t.node
+		if t.injured or t.down:
+			t.tag.text=CREW[t.id].get_slice(" ",0)+(" · FERIDA" if t.injured else " · SOCORRO")
+			t.tag.modulate=Color("#f7a17e");n.rotation.z=PI*.48
+			# Preserve rescue: a downed soldier stays until helped or sector secured.
 			continue
-		var desired=actor.position+Vector3((i%2*2-1)*(1.6+.4*int(i/2)),0,2.4+i*.45)
-		if not world.line_clear(actor.position,desired,.35):desired=actor.position
+		var combatant=t.id<=2
+		t.tag.modulate=Color("#9ddbd4") if combatant else Color("#d6c6a0")
+		t.tag.text=CREW[t.id].get_slice(" ",0)+(" · REC" if t.reload>0 else (" · %d%%"%int(t.hp) if t.hp<60 else ""))
+		var side=-1.0 if t.id==1 or t.id==3 else 1.0
+		var desired=anchor+right*side*(2.1 if combatant else 1.45)+forward*(.9 if combatant else -3.1)
+		var focus_enemy: Dictionary={}
+		var ally_weapon=M.STATS[int(profile.characters[t.id].weapon)]
+		if combatant and not enemies.is_empty():
+			focus_enemy=combat_ally_target(t,minf(16.0,float(ally_weapon.range)))
+			if squad_order==2 and not focus_enemy.is_empty():
+				var to_enemy=Combat.flat(focus_enemy.node.position-actor.position)
+				desired=actor.position+right*side*1.8+to_enemy.limit_length(2.7)
+		if not world.line_clear(anchor,desired,.35):desired=anchor+right*side*.55
+		desired=world.nearest_open(desired,.35)
 		var dst=world.navigate(n.position,desired,.35)
-		var diff=dst-n.position
-		diff.y=0
-		if diff.length()>.65:
+		var diff=Combat.flat(dst-n.position)
+		var speed=6.8 if diff.length()>4.0 else 5.3
+		if diff.length()>.55:
 			var v=diff.normalized()
-			n.position=world.move_pos(n.position,n.position+v*minf(6.4*delta,diff.length()))
+			# Maintain separation, especially at corridor mouths.
+			var separation=Vector3.ZERO
+			for other in team:
+				if other==t or other.down or other.injured:continue
+				var apart=Combat.flat(n.position-other.node.position)
+				if apart.length()>.02 and apart.length()<1.1:separation+=apart.normalized()*(1.1-apart.length())
+			v=(v+separation.limit_length(.35)).normalized()
+			n.position=world.move_pos(n.position,n.position+v*minf(speed*delta,diff.length()))
 			n.rotation.y=atan2(-v.x,-v.z)
 			animate_walk(n,elapsed+i*.6,1)
 		else:animate_walk(n,elapsed,0)
 		t.cd=maxf(0,float(t.cd)-delta)
-		if t.id<=2 and t.cd<=0 and (wave_active or side_active):
-			var enemy:Dictionary={}
-			var dis=12.0
-			for e in enemies:
-				if e.hp>0 and n.position.distance_to(e.node.position)<dis and world.line_clear(n.position,e.node.position,.1):
-					dis=n.position.distance_to(e.node.position);enemy=e
-			if not enemy.is_empty():
-				var dir=(enemy.node.position-n.position).normalized()
+		t.support_cd=maxf(0,float(t.support_cd)-delta)
+		if combatant:
+			if t.reload>0:
+				t.reload=maxf(0,float(t.reload)-delta)
+				if t.reload==0:t.mag=int(ally_weapon.mag)
+			if not focus_enemy.is_empty():
+				var dir=Combat.flat(focus_enemy.node.position-n.position).normalized()
 				n.rotation.y=atan2(-dir.x,-dir.z)
-				var ally_weapon=M.STATS[int(profile.characters[t.id].weapon)]
-				shoot(n.position+Vector3(0,1.12,0),dir,float(ally_weapon.range),float(ally_weapon.damage)*(.4 if enemy.kind!=3 else .25),true)
-				t.cd=maxf(.24,float(ally_weapon.delay)*2.6)+rng.randf_range(0,.16)
-func spawn_enemy(kind: int,position_at: Vector3, elite: bool=false) -> void:
+				if t.cd<=0 and t.reload<=0:
+					if t.mag<=0:t.reload=float(ally_weapon.reload)*1.25
+					else:
+						var dist=n.position.distance_to(focus_enemy.node.position)
+						var ray=weapon_ray(n,dir,dist,float(ally_weapon.range),rng.randf_range(-.012,.012))
+						apply_shot(ray,float(ally_weapon.damage)*(.48 if focus_enemy.kind!=3 else .28),true,t.id)
+						t.mag-=1;t.cd=maxf(.28,float(ally_weapon.delay)*2.9)+rng.randf_range(0,.12)
+		elif t.support_cd<=0 and n.position.distance_to(actor.position)<5.5 and world.line_clear(n.position,actor.position,.12):
+			if t.id==4 and hp<76:
+				hp=minf(100,hp+9);t.support_cd=28.0
+				radio("SORIN · Darian, apliquei um agente estabilizador.")
+			elif t.id==4:
+				for ally in team:
+					if not ally.down and not ally.injured and ally.hp<55 and ally.node.position.distance_to(n.position)<5.5:
+						ally.hp=minf(100,float(ally.hp)+12);t.support_cd=28.0;refresh_squad_health()
+						radio("SORIN · Estabilizando "+CREW[ally.id].get_slice(" ",0)+".")
+						break
+			elif t.id==3 and shield<max_shield*.6:
+				shield=minf(max_shield,shield+12);t.support_cd=32.0
+				radio("NERIS · Reparo de campo na blindagem concluído.")
+			elif t.id==3 and reserve<int(weapon.mag*1.5):
+				reserve+=int(weapon.mag*.75);t.support_cd=32.0
+				radio("NERIS · Transferindo munição de emergência.")
+
+func spawn_enemy(kind: int,position_at: Vector3,elite: bool=false) -> void:
 	var n=M.alien(kind)
 	V.contact(n,.83 if kind!=3 else .88)
 	n.position=world.nearest_open(position_at,1.45 if kind==3 else .55)
 	scene_world.add_child(n)
 	var h=[48.,68.,130.,860.,96.][kind]
 	if elite and kind!=3:
-		n.scale*=1.18
-		h*=1.7
+		n.scale*=1.18;h*=1.7
 		var mark=M.ellipsoid(n,Vector3(0,.9,0),Vector3(.23,.11,.23),M.mat(Color("#ed784b"),.2,.7),10)
 		mark.name="EliteMarker"
-	enemies.append({"node":n,"kind":kind,"hp":h,"max_hp":h,"cd":rng.randf_range(.6,1.5),"phase":rng.randf_range(0,TAU),"dead":false,"elite":elite})
-
+	var tag=Label3D.new()
+	# Place health labels in world units independent of root's creature scale.
+	tag.position=Vector3(0,(3.2 if kind==3 else 1.65)/n.scale.y,0)
+	tag.scale=Vector3(1.0/n.scale.x,1.0/n.scale.y,1.0/n.scale.z)
+	tag.billboard=BaseMaterial3D.BILLBOARD_ENABLED;tag.font_size=26;tag.pixel_size=.014;tag.outline_size=6
+	tag.modulate=Color("#f7cb8c");tag.text=ENEMY_NAMES[kind]+(" · ELITE" if elite else "")+" 100%";tag.visible=false;n.add_child(tag)
+	enemies.append({"node":n,"kind":kind,"hp":h,"max_hp":h,"cd":rng.randf_range(.6,1.4),"phase":rng.randf_range(0,TAU),"dead":false,"elite":elite,
+		"state":"pursue","timer":0.0,"target_id":-1,"retarget":0.0,"hit_time":0.0,"stagger":0.0,"tag":tag,
+		"warning":null,"attack_dir":Vector3(0,0,-1),"attack_origin":n.position,"attack_point":n.position,"landed":false,"ranged":kind==4 and elite})
 func spawn_group(point: Vector3,room_id: int,count: int,secondary: bool=false) -> void:
 	var angle_offset=rng.randf_range(0,TAU)
 	for i in range(count):
@@ -1111,7 +1455,105 @@ func reward_group(final_group: bool=false) -> void:
 	reserve=mini(weapon.reserve*2,reserve+int(weapon.mag*(1.8 if final_group else 1.25)))
 	shield=minf(max_shield,shield+(25 if final_group else 12))
 	hp=minf(100,hp+(15 if final_group else 5))
-	squad_hp=minf(100,squad_hp+(18 if final_group else 7))
+	heal_squad(18 if final_group else 7,final_group)
+func clear_warning(e: Dictionary) -> void:
+	if is_instance_valid(e.warning):e.warning.queue_free()
+	e.warning=null
+
+func enemy_recover(e: Dictionary,time: float) -> void:
+	clear_warning(e);e.state="recover";e.timer=time;e.cd=.35
+
+func threat_position(id: int) -> Vector3:
+	if id<0:return actor.position
+	var t=ally_record(id)
+	if not t.is_empty() and not t.down and not t.injured:return t.node.position
+	return actor.position
+
+func choose_threat(e: Dictionary) -> void:
+	var best=e.node.position.distance_to(actor.position)
+	var selected=-1
+	# Different creatures prefer different prey; guards can intercept them.
+	for t in team:
+		if t.down or t.injured:continue
+		var dist=e.node.position.distance_to(t.node.position)
+		if e.kind==3 and t.id>=3:continue
+		var preference=-1.5 if t.id>=3 and int(e.phase*10)%3==0 else (1.5 if t.id>=3 else 0.15)
+		if squad_order==1 and t.id<=2:preference-=1.6
+		if dist+preference<best:best=dist+preference;selected=t.id
+	e.target_id=selected;e.retarget=1.1
+
+func enemy_move(e: Dictionary,dir: Vector3,distance: float) -> void:
+	var n: Node3D=e.node
+	var radius=1.45 if e.kind==3 else .55
+	var moved=world.move_pos(n.position,n.position+dir*distance,radius)
+	if e.kind!=3 or world.room_at(moved)==world.objective_rooms[-1]:n.position=moved
+
+func start_enemy_attack(e: Dictionary,focus: Vector3) -> void:
+	var n: Node3D=e.node
+	var dir=Combat.flat(focus-n.position).normalized()
+	if dir.length_squared()<.01:dir=Vector3(0,0,-1).rotated(Vector3.UP,n.rotation.y)
+	e.attack_dir=dir;e.attack_origin=n.position
+	var kind=int(e.kind)
+	var reach=[2.8,1.65,3.9,5.8,1.9][kind]
+	e.attack_point=world.nearest_open(n.position+dir*minf(reach,Combat.flat(focus-n.position).length()),.1)
+	e.timer=[.36,.48,.76,1.02,.45][kind]
+	if e.ranged:e.timer=.8;e.attack_point=focus
+	e.state="windup";e.landed=false
+	n.rotation.y=atan2(-dir.x,-dir.z)
+	# Ground warning placed at the locked attack destination, not the moving target.
+	var ring=TorusMesh.new()
+	ring.inner_radius=.91;ring.outer_radius=1.0;ring.rings=24;ring.ring_segments=6
+	var radius=2.65 if kind==3 else (1.35 if kind==2 else .92)
+	if e.ranged:radius=1.15
+	var warning=M.shape(scene_world,ring,e.attack_point+Vector3.UP*.09,M.mat(Color(1,.32,.16,.82),0,1.2))
+	warning.scale=Vector3(radius,1,radius);warning.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	e.warning=warning
+	if kind==3:radio("BREK · Investida da rainha! Saiam da área marcada!",true)
+
+func enemy_hit_near(e: Dictionary,at: Vector3,radius: float) -> bool:
+	# Check a real swept hit radius and wall visibility, rather than unavoidable
+	# damage triggered merely by entering a distance threshold.
+	var n: Node3D=e.node
+	var victim=-2;var best=radius
+	var d=Combat.flat(actor.position-at).length()
+	if d<best and world.line_clear(n.position,actor.position,.1):victim=-1;best=d
+	for t in team:
+		if t.down or t.injured:continue
+		d=Combat.flat(t.node.position-at).length()
+		if d<best and world.line_clear(n.position,t.node.position,.1):victim=t.id;best=d
+	if victim==-2:return false
+	var damage=[8.,10.,18.,33.,13.][e.kind]*(1.2 if e.elite else 1.0)
+	if victim<0:hurt(damage)
+	else:hurt_ally(ally_record(victim),damage)
+	return true
+
+func launch_projectile(e: Dictionary) -> void:
+	var n: Node3D=e.node
+	var dir=Combat.flat(e.attack_point-n.position).normalized()
+	var origin=n.position+Vector3.UP*.65+dir*.65
+	var orb=M.ellipsoid(scene_world,origin,Vector3(.22,.20,.22),M.mat(Color("#b7e974"),0,1.6),10)
+	projectiles.append({"node":orb,"dir":dir,"life":2.2,"damage":14.0})
+
+func update_projectiles(delta: float) -> void:
+	for i in range(projectiles.size()-1,-1,-1):
+		var p=projectiles[i]
+		p.life-=delta
+		var node:Node3D=p.node
+		var old:Vector3=node.position
+		var step=10.5*delta
+		var limit=world.shot_limit(old,p.dir,step)
+		node.position=old+p.dir*limit
+		var end=limit<step-.01 or p.life<=0
+		if not end:
+			if Combat.flat(actor.position-node.position).length()<.7 and world.line_clear(old,actor.position,.03):
+				hurt(p.damage);end=true
+			else:
+				for t in team:
+					if not t.down and not t.injured and Combat.flat(t.node.position-node.position).length()<.65 and world.line_clear(old,t.node.position,.03):
+						hurt_ally(t,p.damage);end=true;break
+		if end:
+			sparks(node.position,Color("#b6df78"));node.queue_free();projectiles.remove_at(i)
+
 func update_enemies(delta: float) -> void:
 	for i in range(enemies.size()-1,-1,-1):
 		var e=enemies[i]
@@ -1119,49 +1561,72 @@ func update_enemies(delta: float) -> void:
 			enemies.remove_at(i);continue
 		var n:Node3D=e.node
 		var kind=int(e.kind)
-		var focus=actor.position
-		var civilian=false
-		if kind!=3 and int(e.phase*10)%3==0 and not team.is_empty():
-			var ally=team[int(e.phase*100)%team.size()]
-			if not ally.injured and ally.id>=3:
-				focus=ally.node.position;civilian=true
-		var direct=focus-n.position
-		direct.y=0
-		var dist=direct.length()
-		var waypoint=world.navigate(n.position,focus,.55 if kind!=3 else 1.45)
-		var diff=waypoint-n.position
-		diff.y=0
-		var dir=diff.normalized()
-		var speed=[4.0,3.5,2.9,2.0,4.05][kind]*(1.1 if e.get("elite",false) else 1.0)
-		if kind!=3:
-			# Keep packs from stacking in one spot; they surround the squad.
-			var separation=Vector3.ZERO
-			for other in enemies:
-				if other==e or other.dead or other.kind==3:continue
-				var apart=n.position-other.node.position
-				apart.y=0
-				var gap=apart.length()
-				if gap>.01 and gap<1.4:separation+=apart.normalized()*(1.4-gap)
-			if separation.length()>.01:dir=(dir+separation.limit_length(.65)).normalized()
-		var reach=5.2 if kind==3 else 1.15
-		if kind==3 and sin(elapsed*1.5)>.72:speed=5.7
-		if dist>reach:
-			var moved=world.move_pos(n.position,n.position+dir*minf(speed*delta,diff.length()),.55 if kind!=3 else 1.45)
-			if kind!=3 or world.room_at(moved)==world.objective_rooms[-1]:n.position=moved
-		n.rotation.y=atan2(-dir.x,-dir.z)
+		e.hit_time=maxf(0,float(e.hit_time)-delta)
+		e.stagger=maxf(0,float(e.stagger)-delta)
+		e.cd=maxf(0,float(e.cd)-delta)
+		e.retarget=maxf(0,float(e.retarget)-delta)
+		e.timer=maxf(0,float(e.timer)-delta)
+		if e.retarget<=0 and e.state=="pursue":choose_threat(e)
+		var focus=threat_position(int(e.target_id))
+		var dist=Combat.flat(focus-n.position).length()
 		var body=n.get_node_or_null("Body")
 		if kind==0:
 			body.position.y=.38+sin(elapsed*7+e.phase)*.21
-			for name in ["WingL","WingR"]:
-				var wing=body.get_node_or_null(name)
-				if wing:wing.rotation.z=sin(elapsed*25)*(1 if name=="WingL" else -1)*.62
+			for wing_name in ["WingL","WingR"]:
+				var wing=body.get_node_or_null(wing_name)
+				if wing:wing.rotation.z=sin(elapsed*25)*(1 if wing_name=="WingL" else -1)*.62
 		else:body.position.y=sin(elapsed*10+e.phase)*.06
-		e.cd=maxf(0,float(e.cd)-delta)
-		if dist<reach+.35 and e.cd<=0 and world.line_clear(n.position,focus,.1):
-			var damage=[8,10,17,33,13][kind]*(1.20 if e.get("elite",false) else 1.0)
-			if civilian: squad_hp=maxf(0,squad_hp-damage*.60)
-			else: hurt(damage)
-			e.cd=1.15 if kind!=3 else 1.8
+		body.rotation.z=sin(e.hit_time*27.0)*e.hit_time*.65 if kind!=3 else 0
+		body.scale.y=.9 if e.state=="windup" else (1.06 if e.hit_time>0 else 1.0)
+		e.tag.visible=kind!=3 and (e.hit_time>0 or e==aim_target or e.state=="windup")
+		if e.state=="windup":
+			if is_instance_valid(e.warning):
+				e.warning.scale.y=1.0
+				e.warning.visible=true
+			if e.timer<=0:
+				clear_warning(e)
+				if e.ranged:
+					launch_projectile(e);enemy_recover(e,1.22)
+				else:
+					e.state="strike";e.timer=[.29,.16,.42,.36,.22][kind]
+			continue
+		if e.state=="strike":
+			var dir:Vector3=e.attack_dir
+			var speed=[8.8,5.4,8.2,4.7,7.0][kind]
+			enemy_move(e,dir,speed*delta)
+			var impact_at=n.position+dir*(3.15 if kind==3 else .68)
+			var hit_radius=3.0 if kind==3 else (1.25 if kind==2 else .95)
+			if not e.landed and enemy_hit_near(e,impact_at,hit_radius):e.landed=true
+			if e.timer<=0:enemy_recover(e,[.65,.72,1.03,1.35,.68][kind])
+			continue
+		if e.state=="recover":
+			if e.timer<=0:e.state="pursue"
+			continue
+		if e.stagger>0:continue
+		var activation=[3.0,1.75,4.3,5.6,2.0][kind]
+		if e.ranged:activation=10.0
+		if dist<activation and e.cd<=0 and world.line_clear(n.position,focus,.06):
+			start_enemy_attack(e,focus);continue
+		var desired=focus
+		# Parasites and crawlers approach from off-axis; adults hunt more directly.
+		if (kind==0 or kind==4) and dist>2.6 and dist<9 and world.line_clear(n.position,focus,.12):
+			var direct=Combat.flat(focus-n.position).normalized()
+			desired=focus+direct.cross(Vector3.UP)*(1.4 if int(e.phase*10)%2==0 else -1.4)
+		var waypoint=world.navigate(n.position,desired,.55 if kind!=3 else 1.45)
+		var diff=Combat.flat(waypoint-n.position)
+		var dir=diff.normalized()
+		var speed=[4.15,3.6,2.85,2.1,4.0][kind]*(1.1 if e.elite else 1.0)
+		if e.ranged and dist<8.0 and world.line_clear(n.position,focus,.06):continue
+		if kind!=3:
+			var separation=Vector3.ZERO
+			for other in enemies:
+				if other==e or other.dead or other.kind==3:continue
+				var apart=Combat.flat(n.position-other.node.position)
+				var gap=apart.length()
+				if gap>.01 and gap<1.4:separation+=apart.normalized()*(1.4-gap)
+			if separation.length()>.01:dir=(dir+separation.limit_length(.65)).normalized()
+		if dist>.9:enemy_move(e,dir,minf(speed*delta,diff.length()))
+		if dir.length_squared()>.01:n.rotation.y=atan2(-dir.x,-dir.z)
 func hurt(amount: float) -> void:
 	var absorbed=minf(shield,amount*.77)
 	shield-=absorbed
@@ -1180,7 +1645,7 @@ func update_mission(delta: float) -> void:
 	for s in world.resupplies:
 		if not s.taken and actor.position.distance_to(s.position)<1.2:
 			s.taken=true;s.node.queue_free()
-			reserve+=int(weapon.mag*2.4);hp=minf(100,hp+18);shield=minf(max_shield,shield+25);squad_hp=minf(100,squad_hp+10)
+			reserve+=int(weapon.mag*2.4);hp=minf(100,hp+18);shield=minf(max_shield,shield+25);heal_squad(10)
 			hint.text="Suprimentos recuperados: munição, reparo e suporte médico."
 			save_checkpoint()
 	if queen_injured:
@@ -1240,7 +1705,7 @@ func pause_game() -> void:
 	if mode!="play":return
 	save_checkpoint()
 	mode="pause"
-	touch.reset();mouse_fire=false
+	touch.reset();mouse_fire=false;touch_pending=false
 	pause_panel=panel(ui,.06,.25,.94,.74,Vector4.ZERO,.97)
 	pause_panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	var v=layout(pause_panel,0,0,1,1,Vector4(20,20,-20,-20))
@@ -1355,7 +1820,7 @@ func show_end() -> void:
 	button(v,"MENU PRINCIPAL",show_menu,false,46)
 
 func create_sounds() -> void:
-	var specs={"shot":[.12,105.,.65],"reload":[.19,560.,.18],"blade":[.24,300.,.20],"hit":[.13,70.,.55],"blast":[.52,48.,.75]}
+	var specs={"confirm":[.07,1200.,.10],"shotgun":[.19,72.,.84],"smg":[.075,175.,.57],"carbine":[.13,200.,.65],"shot":[.12,105.,.65],"reload":[.19,560.,.18],"blade":[.24,300.,.20],"hit":[.13,70.,.55],"blast":[.52,48.,.75]}
 	for key in specs:
 		var s=specs[key]
 		var stream=AudioStreamWAV.new()
@@ -1375,6 +1840,9 @@ func create_sounds() -> void:
 func play_sound(which: String) -> void:
 	if profile.get("sound",true) and sound_cache.has(which):
 		audio.stream=sound_cache[which];audio.play()
+func play_impact(which: String) -> void:
+	if profile.get("sound",true) and sound_cache.has(which):
+		impact_audio.stream=sound_cache[which];impact_audio.play()
 func run_smoke() -> void:
 	# Headless integration: every mandatory encounter and each group's transition.
 	var ok=true

@@ -127,10 +127,33 @@ func line_clear(a: Vector3,b: Vector3,radius: float=.25) -> bool:
 	return true
 
 func shot_limit(origin: Vector3,direction: Vector3,reach: float) -> float:
-	var probe=Vector3(origin.x,0,origin.z)
-	for i in range(ceili(reach/.42)+1):
-		var dist=minf(float(i)*.42,reach)
-		if not is_open(probe+direction*dist):return maxf(.04,dist-.35)
+	# Exact XZ grid traversal, including diagonal corners. No tunnelling through
+	# thin wall edges and no arbitrary .42 m ray samples.
+	var d=Vector2(direction.x,direction.z).normalized()
+	if d.length_squared()<.000001 or reach<=0:return 0.0
+	var pos=Vector2(origin.x,origin.z)
+	var c=Vector2i(floori((pos.x+TILE*.5)/TILE),floori((pos.y+TILE*.5)/TILE))
+	if not cells.has(c):return 0.0
+	var step=Vector2i(signi(int(signf(d.x))),signi(int(signf(d.y))))
+	var tx=INF;var tz=INF;var dx=INF;var dz=INF
+	if absf(d.x)>.000001:
+		tx=maxf(0.0,(float(c.x)*TILE+float(step.x)*TILE*.5-pos.x)/d.x)
+		dx=TILE/absf(d.x)
+	if absf(d.y)>.000001:
+		tz=maxf(0.0,(float(c.y)*TILE+float(step.y)*TILE*.5-pos.y)/d.y)
+		dz=TILE/absf(d.y)
+	for _i in range(ceili(reach/TILE)*3+6):
+		var t=minf(tx,tz)
+		if t>=reach:return reach
+		if absf(tx-tz)<.00001:
+			if not cells.has(c+Vector2i(step.x,0)) or not cells.has(c+Vector2i(0,step.y)):
+				return maxf(0.0,t-.025)
+			c+=step;tx+=dx;tz+=dz
+		elif tx<tz:
+			c.x+=step.x;tx+=dx
+		else:
+			c.y+=step.y;tz+=dz
+		if not cells.has(c):return maxf(0.0,t-.025)
 	return reach
 
 func route(from: Vector3,to: Vector3) -> Array:

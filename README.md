@@ -1,12 +1,13 @@
 # ERYNDOR — Primeiro Contato
-**Versão 0.5.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 0.6.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
 Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate de mira independente. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final, vozes ou animação esquelética).
 
 ## Como jogar
 - **Android:** toque/arraste à esquerda para movimentar. Toque à direita para mirar e atirar; arraste com o dedo direito para ajustar a direção enquanto dispara. Solte para parar. Botões inferiores recarregam e usam a lâmina. Movimentação e disparo funcionam simultaneamente.
-- **Windows:** WASD/setas, mouse esquerdo para mirar/disparar, R para recarregar, Espaço ou mouse direito para lâmina, Esc para pausar.
+- **Windows:** WASD/setas, mouse para mirar, clique esquerdo para disparar, R para recarregar, Espaço ou mouse direito para lâmina, Q para alternar ordens da equipe, E para socorrer, Esc para pausar.
 - Siga o marcador turquesa, explore rotas alternativas e elimine as ameaças dos setores. O botão MAPA (M no Windows) mostra o mapa tático e a rota recomendada. Salas opcionais guardam suprimentos, inimigos e registros de exploração. Caixas recuperam munição, integridade e armadura.
+- Combate: a mira mostra a trajetória desobstruída; marcadores confirmam acertos. No celular, toque/arraste à direita, com assistência direcional opcional nas configurações. Ordens de equipe: FORMAR, DEFENDER (segurar posição), FOCAR (concentrar fogo). Aproxime-se de aliado caído e toque SOCORRER.
 - Arsenal: escolha o membro, arraste o modelo para girar 360°, aproxime/afaste com +/− e use os botões frente/costas. Personalize corpo, pele, cabelo, capacete, uniforme, cores, ombros, mochila e acessórios de arma (Darian, Brek e Galen). O uniforme de Darian altera velocidade e armadura; armas alteram dano, alcance, cadência, capacidade e recarga. O equipamento é salvo.
 - Campanha: Kareth → Veldran → nave abandonada. Prólogo e interlúdios com as artes originais do Livro I; glossário aberto por progresso. Veldran exige derrotar a rainha e colocar duas cargas. A identidade do androide permanece um mistério.
 - Nova campanha no menu principal: confirme o reinício e mantenha as personalizações. Uma campanha anterior fica disponível para restaurar. Checkpoints gravados localmente. Jogável sem conexão, sem login online obrigatório.
@@ -24,6 +25,14 @@ Cada push na branch main testa o jogo, gera APK e Windows, exporta o conteúdo P
 O APK 0.2.0, que já consultava as releases públicas via API, recebe 0.3.0 pelo mecanismo anterior. O conteúdo 0.3.0 também verifica o novo manifesto em segundo plano quando executado por um launcher anterior; a atualização é aplicada na próxima abertura do app. O APK 0.1.0 anterior à publicação do repositório ainda exige seu token de leitura opcional para obter o primeiro patch; o bootstrap original não pode ser modificado sem instalar outro APK. Nunca compartilhe token no chat nem o inclua no código.
 
 O launcher integrado permanece estável; atualizações de motor ou ABI exigem um instalador novo. Os testes automatizados verificam o cache legado, recusa de hash/tamanho/ABI incorretos, recuperação de pack corrompido, instalação real de um PCK e preservação do perfil. Depois de publicar, o CI consulta o manifesto e baixa o pack público sem credenciais.
+
+### 0.6.0 · Combate e inteligência tática
+- Projeção de mira pela câmera, dois toques independentes com captura de soltura, carabina/fuzil/SMG mais precisos, escopeta com dispersão em leque, recuo controlado e origem real do disparo na boca da arma.
+- Raios XZ com volumes elípticos orientados, detecção do primeiro contato e paredes por travessia exata de células. Mira dinâmica, marcadores de impacto, sons diferenciados e acertos críticos na cabeça.
+- Assistência de mira leve e opcional somente no toque (cone de 8°, sem disparo autônomo ou mira através de paredes).
+- Criaturas perseguem, sinalizam ataques com indicadores, investem, recuperam-se e reagem aos acertos. Parasitas flanqueiam; organismos de elite da nave disparam projéteis esquiváveis. Rainha e cargas da história preservadas.
+- Integridade individual, recarga e cobertura dos companheiros, ordens táticas, socorro de aliados derrubados, auxílio médico de Sorin e engenharia de Neris. Neris ferida pela rainha continua obedecendo ao evento da história.
+- Testes específicos de mira, paredes, quatro armas, gestos, esquiva, projéteis, socorro, ordens e suporte, além dos testes de campanha e atualização.
 
 ### 0.5.0 · Arsenal e campanha estendida
 - Geometria chanfrada original para placas, capacete, botas e armas; rostos com olhos, sobrancelhas, nariz, mandíbula e cabelo, mais opções de biotipo, pele, proteção, cor de luz, mochila e acessórios cosméticos.
