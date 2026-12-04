@@ -5,6 +5,15 @@ const SUITS = ["Reconhecimento","Assalto pesado","Proteção ambiental","Operaç
 const PALETTES = ["Aço","Azul orbital","Oliva","Ártico","Ferrugem","Carbono"]
 const HELMETS = ["Visor panorâmico","Capacete blindado","Sem capacete"]
 const WEAPONS = ["Fuzil V-17","Escopeta H-9","Submetralhadora K-4","Carabina M-8"]
+const BUILDS = ["Atlético","Robusto","Esguio"]
+const SKINS = ["Clara","Dourada","Bronze","Castanha","Escura","Muito escura"]
+const HAIR = ["Curto","Raspado","Crista","Comprido preso"]
+const VISORS = ["Ciano","Âmbar","Verde","Violeta","Vermelho","Branco"]
+const SHOULDER = ["Leve","Reforçada","Blindagem modular"]
+const PACKS = ["Patrulha","Expedição","Comunicações"]
+const ATTACHMENTS = ["Mira holográfica","Óptica telescópica","Lanterna","Supressor"]
+const SKIN_COLORS = ["#dabeaa","#c69b77","#ad7955","#986543","#704a35","#493129"]
+const VISOR_COLORS = ["#9dfbf2","#ffc16b","#a9fa96","#d6aaff","#ff7765","#e8f3fc"]
 const STATS = [
 	{"mag":30,"reserve":180,"damage":20,"delay":0.17,"spread":0.035,"pellets":1,"reload":1.5,"range":23.0},
 	{"mag":8,"reserve":64,"damage":19,"delay":0.56,"spread":0.22,"pellets":5,"reload":1.8,"range":13.0},
@@ -44,6 +53,32 @@ static func box(p: Node3D, pos: Vector3, size: Vector3, m: Material) -> MeshInst
 		s.size = size
 		meshes[key] = s
 	return shape(p,meshes[key],pos,m)
+
+# Chamfered hard-surface mesh, baked once. Flat faces and bevels catch light.
+static func bevel(p: Node3D,pos: Vector3,size: Vector3,m: Material) -> MeshInstance3D:
+	if not meshes.has("chamfer"):
+		var points = [Vector2(-.35,-.5),Vector2(.35,-.5),Vector2(.5,-.35),Vector2(.5,.35),Vector2(.35,.5),Vector2(-.35,.5),Vector2(-.5,.35),Vector2(-.5,-.35)]
+		var bands: Array=[]
+		for j in range(4):
+			var ring: Array=[]
+			var factor=.82 if j==0 or j==3 else 1.0
+			var y=[-.5,-.36,.36,.5][j]
+			for v in points:ring.append(Vector3(v.x*factor,y,v.y*factor))
+			bands.append(ring)
+		var st=SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_smooth_group(-1)
+		for j in range(3):
+			for i in range(8):
+				var k=(i+1)%8
+				for v in [bands[j][i],bands[j][k],bands[j+1][i],bands[j][k],bands[j+1][k],bands[j+1][i]]:st.add_vertex(v)
+		for i in range(1,7):
+			for v in [bands[0][0],bands[0][i+1],bands[0][i],bands[3][0],bands[3][i],bands[3][i+1]]:st.add_vertex(v)
+		st.generate_normals()
+		meshes["chamfer"]=st.commit()
+	var n=shape(p,meshes["chamfer"],pos,m)
+	n.scale=size
+	return n
 
 static func ellipsoid(p: Node3D, pos: Vector3, size: Vector3, m: Material, segments: int = 10) -> MeshInstance3D:
 	var key = "sphere:%d"%segments
@@ -91,19 +126,25 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 	var armor = mat(col.lightened(.12),0.30,0,.53)
 	var edge = mat(col.lightened(0.36),0.35,0,.44)
 	var straps = mat(Color("#3b3c35"))
-	var glass = mat(Color("#9dfbf2"),0.35,0.85,.20)
-	var skin = mat(Color("#b5917d"))
+	var glass = mat(Color(VISOR_COLORS[int(config.get("visor",0))]),0.48,0.58,.17)
+	var steel = mat(Color("#76858a"),.63,0,.28)
+	var shoulders=int(config.get("shoulder",1))
+	var pack=int(config.get("pack",0))
+	var hair=int(config.get("hair",0))
+	var attachment=int(config.get("attachment",0))
+	var skin = mat(Color(SKIN_COLORS[int(config.get("skin",1))]),0,0,.85)
 	var pants = mat(col.darkened(0.42))
 	var bulk = 1.17 if suit == 1 else (0.94 if suit == 3 else 1.0)
+	bulk *= [1.0,1.13,.88][int(config.get("build",0))]
 	if civilian:
-		bulk *= 0.8
+		bulk *= 0.84
 		armor = mat(col.lightened(.22))
 	# Facing -Z; detailed segmented body.
 	ellipsoid(body,Vector3(0,1.13,0),Vector3(.35*bulk,.42,.235),dark)
-	box(body,Vector3(0,1.25,-.19),Vector3(.56*bulk,.45,.15),armor)
+	bevel(body,Vector3(0,1.25,-.19),Vector3(.56*bulk,.45,.15),armor)
 	box(body,Vector3(0,1.33,-.28),Vector3(.30,.17,.035),edge)
 	for i in [-1,1]:
-		var plate=box(body,Vector3(i*.18,1.32,-.268),Vector3(.25*bulk,.28,.095),armor)
+		var plate=bevel(body,Vector3(i*.18,1.32,-.268),Vector3(.25*bulk,.28,.095),armor)
 		plate.rotation.z = i*.13
 		box(body,Vector3(i*.225,1.25,-.325),Vector3(.06,.16,.026),dark)
 		box(body,Vector3(i*.17,1.42,-.326),Vector3(.095,.034,.023),edge)
@@ -111,7 +152,7 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		box(body,Vector3(0,1.025+k*.058,-.291),Vector3(.31,.027,.07),dark)
 	box(body,Vector3(0,1.36,-.338),Vector3(.085,.04,.035),glass)
 	box(body,Vector3(0,1.05,-.23),Vector3(.49,.11,.10),straps)
-	box(body,Vector3(0,.93,0),Vector3(.58,.14,.31),dark)
+	bevel(body,Vector3(0,.93,0),Vector3(.58,.14,.31),dark)
 	for i in [-1,1]:
 		var leg = Node3D.new()
 		leg.name = "LegL" if i == -1 else "LegR"
@@ -120,13 +161,18 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		limb(leg,Vector3.ZERO,Vector3(0,-.38,0),.145,pants)
 		ellipsoid(leg,Vector3(0,-.36,-.075),Vector3(.125,.16,.12),armor)
 		limb(leg,Vector3(0,-.41,0),Vector3(0,-.73,0),.115,dark)
-		box(leg,Vector3(0,-.65,-.07),Vector3(.20,.28,.16),armor)
-		box(leg,Vector3(0,-.81,-.085),Vector3(.24,.16,.42),dark)
+		bevel(leg,Vector3(0,-.65,-.07),Vector3(.20,.28,.16),armor)
+		bevel(leg,Vector3(0,-.81,-.085),Vector3(.24,.16,.42),dark)
 		var arm = Node3D.new()
 		arm.position = Vector3(i*.39*bulk,1.42,0)
 		body.add_child(arm)
 		ellipsoid(arm,Vector3.ZERO,Vector3(.21*bulk,.195,.22),armor,14)
-		var pauldron = box(arm,Vector3(i*.07,.055,-.055),Vector3(.25*bulk,.17,.31),edge)
+		var pauldron = bevel(arm,Vector3(i*.07,.055,-.055),Vector3((.23+shoulders*.055)*bulk,.16+shoulders*.035,.31+shoulders*.04),edge)
+		if shoulders==2 and not civilian:
+			bevel(arm,Vector3(i*.17,-.10,-.02),Vector3(.14,.21,.30),armor)
+		bevel(arm,Vector3(i*.015,-.27,-.23),Vector3(.19,.18,.25),armor)
+		bevel(leg,Vector3(0,-.17,-.09),Vector3(.24,.25,.15),armor)
+		box(leg,Vector3(0,-.75,-.21),Vector3(.20,.045,.19),edge)
 		pauldron.rotation.z = -i*.26
 		box(arm,Vector3(i*.18,.02,-.04),Vector3(.035,.09,.20),dark)
 		if not civilian:
@@ -134,29 +180,63 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		limb(arm,Vector3(0,-.06,0),Vector3(i*.03,-.26,-.12),.105,pants)
 		limb(arm,Vector3(i*.03,-.26,-.12),Vector3(-i*.11,-.27,-.43),.106,armor)
 		ellipsoid(arm,Vector3(-i*.11,-.27,-.43),Vector3(.105,.09,.12),dark)
-		box(body,Vector3(i*.24,.98,.04),Vector3(.14,.19,.22),straps)
+		bevel(body,Vector3(i*.24,.98,.04),Vector3(.14,.19,.22),straps)
 	# Power pack, status strips, collar and helmet.
-	box(body,Vector3(0,1.27,.27),Vector3(.49,.51,.26),dark)
+	bevel(body,Vector3(0,1.27,.27),Vector3(.49+pack*.025,.51+pack*.045,.26+pack*.06),dark)
+	bevel(body,Vector3(0,1.30,.43+pack*.025),Vector3(.32,.32,.085),armor)
+	box(body,Vector3(0,1.30,.485+pack*.025),Vector3(.14,.06,.023),edge)
+	if pack==1:
+		for i in [-1,1]:bevel(body,Vector3(i*.27,1.14,.35),Vector3(.20,.39,.25),straps)
+	elif pack==2:
+		var antenna=tube(body,Vector3(.23,1.74,.31),.018,.028,.63,steel,8)
+		antenna.rotation.z=-.15
+		tube(body,Vector3(.27,2.04,.31),.026,.026,.09,glass,8)
 	for i in [-1,1]:
-		box(body,Vector3(i*.16,1.25,.42),Vector3(.12,.36,.08),armor)
+		bevel(body,Vector3(i*.16,1.25,.42),Vector3(.12,.36,.08),armor)
 		box(body,Vector3(i*.15,1.39,.47),Vector3(.07,.09,.018),glass)
 		for k in range(3):
 			box(body,Vector3(i*.16,1.13+k*.055,.465),Vector3(.095,.018,.02),straps)
 		box(body,Vector3(i*.25,1.05,.29),Vector3(.12,.26,.20),armor)
 	tube(body,Vector3(0,1.55,0),.18,.22,.11,dark)
-	ellipsoid(body,Vector3(0,1.77,0),Vector3(.215,.25,.205),skin if helmet == 2 or civilian else armor,18)
+	ellipsoid(body,Vector3(0,1.77,0),Vector3(.201,.245,.19),skin if helmet == 2 or civilian else armor,24)
+	if not civilian:
+		for i in [-1,1]:
+			var strap=bevel(body,Vector3(i*.23,1.44,.055),Vector3(.10,.19,.48),straps)
+			strap.rotation.x=.23
+			box(body,Vector3(i*.22,1.31,-.34),Vector3(.075,.065,.025),steel)
 	if helmet != 2 and not civilian:
-		ellipsoid(body,Vector3(0,1.78,-.165),Vector3(.207,.12,.073),dark)
-		box(body,Vector3(0,1.80,-.229),Vector3(.32,.052,.025),glass)
+		ellipsoid(body,Vector3(0,1.79,-.035),Vector3(.228,.236,.22),armor,24)
+		bevel(body,Vector3(0,1.79,-.19),Vector3(.394,.20,.14),dark)
+		bevel(body,Vector3(0,1.81,-.262),Vector3(.327,.095,.035),glass)
+		bevel(body,Vector3(0,1.894,-.19),Vector3(.35,.065,.13),edge)
+		box(body,Vector3(0,1.85,-.282),Vector3(.25,.013,.009),steel)
 		for i in [-1,1]:
 			box(body,Vector3(i*.18,1.79,-.146),Vector3(.06,.11,.14),dark)
 			box(body,Vector3(i*.14,1.93,.01),Vector3(.07,.045,.19),edge)
-		box(body,Vector3(0,1.66,-.14),Vector3(.27,.11,.13),edge)
+		bevel(body,Vector3(0,1.66,-.14),Vector3(.27,.11,.13),edge)
 		if helmet == 1:
 			for i in [-1,1]:
-				box(body,Vector3(i*.20,1.78,.02),Vector3(.10,.20,.24),dark)
+				bevel(body,Vector3(i*.20,1.78,.02),Vector3(.10,.20,.24),dark)
 	else:
-		ellipsoid(body,Vector3(0,1.88,.025),Vector3(.219,.14,.20),mat(Color("#38312c")))
+		var hairmat=mat(Color("#302a26") if hair!=3 else Color("#50382c"))
+		ellipsoid(body,Vector3(0,1.67,-.045),Vector3(.158,.114,.145),skin,18)
+		for i in [-1,1]:
+			ellipsoid(body,Vector3(i*.198,1.76,0),Vector3(.032,.057,.04),skin,14)
+			ellipsoid(body,Vector3(i*.079,1.79,-.176),Vector3(.040,.022,.013),mat(Color("#d6d5c7")),14)
+			ellipsoid(body,Vector3(i*.079,1.79,-.188),Vector3(.016,.017,.005),mat(Color("#382e29")),12)
+			var brow=bevel(body,Vector3(i*.077,1.825,-.177),Vector3(.078,.017,.020),hairmat)
+			brow.rotation.z=i*.08
+		ellipsoid(body,Vector3(0,1.75,-.189),Vector3(.037,.059,.045),skin,14)
+		bevel(body,Vector3(0,1.685,-.173),Vector3(.088,.012,.016),mat(Color("#825449")))
+		if hair==0:
+			ellipsoid(body,Vector3(0,1.914,.025),Vector3(.202,.105,.185),hairmat,24)
+		elif hair==1:
+			ellipsoid(body,Vector3(0,1.931,.019),Vector3(.169,.063,.162),hairmat,20)
+		elif hair==2:
+			ellipsoid(body,Vector3(0,1.963,.018),Vector3(.09,.12,.176),hairmat,20)
+		else:
+			ellipsoid(body,Vector3(0,1.916,.035),Vector3(.21,.118,.195),hairmat,24)
+			ellipsoid(body,Vector3(0,1.76,.20),Vector3(.095,.18,.095),hairmat,20)
 	if suit == 2:
 		for i in [-1,1]:
 			tube(body,Vector3(i*.28,1.29,.34),.105,.105,.56,edge)
@@ -167,22 +247,42 @@ static func soldier(config: Dictionary, civilian: bool = false) -> Node3D:
 		body.add_child(gun)
 		gun.position = Vector3(.19,1.15,-.45)
 		var length = [.70,.76,.44,.92][weapon]
-		box(gun,Vector3(0,0,-length*.25),Vector3(.18,.16,length*.8),dark)
+		bevel(gun,Vector3(0,0,-length*.25),Vector3(.18,.16,length*.8),dark)
 		box(gun,Vector3(0,.085,-.10),Vector3(.15,.06,length*.50),edge)
-		box(gun,Vector3(0,-.01,.16),Vector3(.15,.13,.29),armor)
+		bevel(gun,Vector3(0,-.01,.16),Vector3(.15,.13,.29),armor)
 		for k in range(4):
 			box(gun,Vector3(0,.105,-.11-k*.064),Vector3(.16,.035,.035),dark)
 		for i in [-1,1]:
 			box(gun,Vector3(i*.093,0,-length*.27),Vector3(.018,.09,length*.42),armor)
 		var barrel = tube(gun,Vector3(0,0,-length*.76),.043,.053,length*.57,dark)
 		barrel.rotation.x = PI/2
-		box(gun,Vector3(0,-.14,-.10),Vector3(.13,.24,.165),armor)
+		var mag=bevel(gun,Vector3(0,-.14,-.10),Vector3(.13,.24 if weapon!=1 else .11,.165),armor)
+		mag.rotation.x=.19 if weapon==0 else 0
+		if weapon==1:
+			var lower=tube(gun,Vector3(0,-.065,-.44),.048,.048,.37,steel,12)
+			lower.rotation.x=PI/2
+		elif weapon==3:
+			bevel(gun,Vector3(0,.02,.26),Vector3(.13,.17,.30),dark)
+		if attachment==1:
+			var scope=tube(gun,Vector3(0,.15,-.14),.055,.065,.32,steel,14)
+			scope.rotation.x=PI/2
+			bevel(gun,Vector3(0,.15,-.30),Vector3(.07,.07,.025),glass)
+		elif attachment==2:
+			var lamp=tube(gun,Vector3(.13,.005,-length*.58),.056,.056,.20,steel,14)
+			lamp.rotation.x=PI/2
+			ellipsoid(gun,Vector3(.13,.005,-length*.58-.10),Vector3(.043,.043,.017),glass,12)
+		elif attachment==3:
+			var suppressor=tube(gun,Vector3(0,0,-length*1.04),.068,.068,.32,dark,14)
+			suppressor.rotation.x=PI/2
+			for k in range(3):
+				var band=tube(gun,Vector3(0,0,-length*1.04+.10-k*.09),.072,.072,.022,steel,14)
+				band.rotation.x=PI/2
 		box(gun,Vector3(0,.12,-.18),Vector3(.09,.07,.19),dark)
 		box(gun,Vector3(0,.12,-.27),Vector3(.055,.035,.025),glass)
 		box(gun,Vector3(.10,-.04,-length*.53),Vector3(.10,.11,.20),edge)
 		var muzzle = Marker3D.new()
 		muzzle.name = "Muzzle"
-		muzzle.position = Vector3(0,0,-length*1.07)
+		muzzle.position = Vector3(0,0,-length*1.07-(.15 if attachment==3 else 0.0))
 		gun.add_child(muzzle)
 	# Feet and ring help readability with camera high above.
 	return root

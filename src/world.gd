@@ -159,7 +159,7 @@ func navigate(from: Vector3,destination: Vector3,radius: float=.35) -> Vector3:
 func build(which: int, _menu: bool = false) -> void:
 	stage=which
 	rng.seed=7638+which*690
-	var design=Layout.DATA[stage]
+	var design=Layout.expanded(stage)
 	room_links=design.links
 	objective_rooms=design.objectives
 	optional_rooms=design.optional
@@ -170,7 +170,7 @@ func build(which: int, _menu: bool = false) -> void:
 	exit_pos=room_position(int(design.exit))
 	end_z=exit_pos.z
 	for id in objective_rooms:landmarks.append(room_position(id))
-	landmarks[3]=exit_pos+Vector3(0,0,5.0)
+	landmarks[-1]=exit_pos+Vector3(0,0,5.0)
 	var bg=PlaneMesh.new()
 	bg.size=Vector2(map_bounds.size)*TILE+Vector2(40,40)
 	var bgpos=cell_world(map_bounds.position+map_bounds.size/2)

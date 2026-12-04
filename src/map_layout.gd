@@ -51,3 +51,30 @@ const DATA = [
 		"objectives":[1,2,5,8],"optional":[3,4,6,7,9],"exit":8
 	}
 ]
+
+## The original ten room IDs stay stable across updates so existing journals
+## and discovered sectors remain valid. New sectors extend the same graph.
+const EXTRA_POSITIONS = [Vector2i(-2,0),Vector2i(-2,-1),Vector2i(-2,-2),Vector2i(-2,-3),Vector2i(-1,-3),Vector2i(-1,-4),Vector2i(0,-4),Vector2i(1,-4),Vector2i(2,-4),Vector2i(2,-3),Vector2i(2,-2),Vector2i(2,-1),Vector2i(2,0),Vector2i(0,1)]
+const EXTRA_NAMES = [
+	["Trilha dos coletores","Bosque dos sinalizadores","Ravina dos troncos","Campo de deterioração","Passagem do riacho","Floresta submersa","Elevação das antenas","Linha de contenção","Posto avançado","Ponte de manutenção","Perímetro de Kareth","Viveiro abandonado","Pátio de transporte","Reserva de emergência"],
+	["Túnel de prospecção","Falha dos Skarvs","Galeria das carapaças","Câmara de ressonância","Depósitos de casulos","Vazio mineral","Filão profundo","Câmara das marcas","Observatório subterrâneo","Passagem de basalto","Covil dos sentinelas","Túnel de incubação","Sala das sondas","Abrigo de superfície"],
+	["Corredor de serviço","Dutos de ventilação","Arquivo desenergizado","Oficina infestada","Câmara de refrigeração","Alojamento vazio","Núcleo de distribuição","Passarela de inspeção","Compartimento sem identificação","Corredor de contenção","Câmara de ovos","Armazém pressurizado","Hangar secundário","Escotilha de emergência"]
+]
+const EXTRA_LOGS = [
+	["Um coletor emite dados incompletos da chuva. As amostras devem ser recuperadas quando for seguro.","Os sinais de navegação ficam instáveis com a água. Brek recomenda manter a equipe reunida.","Marcas na vegetação sugerem que vários enxames passaram por aqui.","As áreas expostas são especialmente perigosas durante a tempestade.","O caminho foi aberto pela água; a equipe precisa verificar os dois lados.","O nível da água subiu desde a última medição.","Os sinalizadores da instalação ainda respondem ao comunicador.","A defesa da base é visível ao longe, mas os parasitas bloquearam a rota.","Materiais de campo foram abandonados perto dos postes.","A ponte oferece uma passagem alternativa para o perímetro.","Verificar o setor antes de levar os pesquisadores ao portão.","O viveiro não está mais em operação.","Uma rota secundária conecta as áreas de transporte.","A reserva pode ajudar as equipes durante a retirada."],
+	["A rocha registra marcas de ferramentas de prospecção.","O movimento dos juvenis parece seguir as falhas na rocha.","Carapaças antigas indicam atividade prolongada.","O eco dificulta distinguir a aproximação das criaturas.","Sorin registra casulos sem tocar nos organismos.","Não há indicação de que a cavidade tenha sido visitada.","A expedição marca novas amostras minerais.","Marcas profundas mostram o tamanho dos organismos adultos.","Um ponto seguro permite observar a rede de galerias.","A passagem conecta setores antes vistos como isolados.","Os sentinelas protegem o movimento para o ninho.","Há sinais de eclosão recente.","Uma sonda perdeu contato com Arken.","O material de emergência é destinado às equipes de prospecção."],
+	["A dimensão dos dutos não corresponde a padrões conhecidos.","Organismos atravessam a ventilação; os sensores detectam movimento.","As superfícies de registro não respondem à energia local.","A função anterior da oficina permanece incerta.","O compartimento não mantém a temperatura original.","Nenhum objeto permite identificar os antigos ocupantes.","Neris marca os circuitos inativos para análise posterior.","Um caminho alternativo acompanha o casco.","O grupo registra o setor sem concluir sua finalidade.","Anteparas limitam a visibilidade. Vigie os acessos.","Os organismos estabeleceram uma nova área de reprodução.","Os recipientes não podem ser identificados com segurança.","A área de carga amplia o mapa da embarcação.","A escotilha não responde aos comandos da equipe."]
+]
+const ROUTES = [[1,11,12,5,13,14,15,16,17,19,7,8],[1,11,12,5,13,14,15,16,17,19,7,8],[1,22,21,2,20,19,17,16,15,14,5,8]]
+static func expanded(which: int) -> Dictionary:
+	var design=DATA[which].duplicate(true)
+	for i in EXTRA_POSITIONS.size():
+		design.rooms.append([EXTRA_POSITIONS[i],Vector2i(9+2*int(i%3==0),9+2*int(i%4==0)),EXTRA_NAMES[which][i],EXTRA_LOGS[which][i]])
+	# A peripheral ring with shortcuts to the original rooms. Every branch
+	# remains traversable, even before its assigned primary objective.
+	design.links.append_array([[10,11],[11,12],[12,13],[13,14],[14,15],[15,16],[16,17],[17,18],[18,19],[19,20],[20,21],[21,22],[0,23],[11,3 if which<2 else 4],[12,6 if which==0 else 5],[14,9 if which<2 else 8],[16,9 if which<2 else 8],[17,8 if which<2 else 9],[19,8 if which<2 else 9],[20,7],[21,2 if which==0 else (4 if which==1 else 2)],[22,4 if which==0 else 1],[10,0 if which==0 else (2 if which==1 else 0)]])
+	design.objectives=ROUTES[which].duplicate()
+	design.optional=[]
+	for id in range(1,design.rooms.size()):
+		if id not in design.objectives:design.optional.append(id)
+	return design

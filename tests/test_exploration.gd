@@ -25,9 +25,9 @@ func run() -> void:
 		game.start_stage(phase)
 		await process_frame
 		var world=game.world
-		expect(world.rooms.size()==10,"ten rooms in stage "+str(phase))
+		expect(world.rooms.size()==24,"24 rooms in stage "+str(phase))
 		expect(world.room_links.size()>world.rooms.size(),"cycles, not a linear corridor")
-		expect(world.optional_rooms.size()==5,"optional rooms")
+		expect(world.optional_rooms.size()==11,"optional rooms")
 		expect(game.camera.size>=32.0 and game.camera.position.y>=30.0,"higher, farther camera")
 		for r in world.rooms:
 			var p=world.room_position(r.id)
@@ -64,9 +64,11 @@ func run() -> void:
 	game.actor.position=game.world.room_position(3)
 	game.update_exploration()
 	expect(game.side_active and game.stage_progress==0,"optional combat activated")
-	for enemy in game.enemies:game.damage_enemy(enemy,9999)
-	game.update_enemies(.01)
-	game.update_mission(.01)
+	for wave in range(game.wave_limit):
+		for enemy in game.enemies:game.damage_enemy(enemy,9999)
+		game.update_enemies(.01)
+		game.update_mission(.01)
+		if wave+1<game.wave_limit:game.update_mission(7.0)
 	expect(3 in game.cleared_optional and game.stage_progress==0,"optional victory does not advance campaign")
 	game.actor.position=game.world.rooms[3].terminal
 	game.update_exploration()
@@ -76,7 +78,7 @@ func run() -> void:
 	expect(game.actor.position.distance_to(saved)<.08 and 3 in game.visited_rooms and 3 in game.cleared_optional,"new map checkpoint persists")
 	game.profile.checkpoint={"stage":1,"progress":2,"z":-43,"reserve":42}
 	game.start_stage(1,true)
-	expect(game.stage_progress==2 and game.actor.position.distance_to(game.world.landmarks[1])<.01,"legacy linear checkpoint migrated")
+	expect(game.stage_progress==4 and game.actor.position.distance_to(game.world.landmarks[3])<.01,"legacy linear checkpoint migrated")
 	# Every narrative page must use a real bundled image, including the interlude resume.
 	var pages=0
 	for chapter in S.PAGES:

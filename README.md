@@ -1,5 +1,5 @@
 # ERYNDOR — Primeiro Contato
-**Versão 0.4.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 0.5.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
 Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate de mira independente. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final, vozes ou animação esquelética).
 
@@ -7,9 +7,9 @@ Adaptação original do universo criado por Wesley. Campanha narrativa linear co
 - **Android:** toque/arraste à esquerda para movimentar. Toque à direita para mirar e atirar; arraste com o dedo direito para ajustar a direção enquanto dispara. Solte para parar. Botões inferiores recarregam e usam a lâmina. Movimentação e disparo funcionam simultaneamente.
 - **Windows:** WASD/setas, mouse esquerdo para mirar/disparar, R para recarregar, Espaço ou mouse direito para lâmina, Esc para pausar.
 - Siga o marcador turquesa, explore rotas alternativas e elimine as ameaças dos setores. O botão MAPA (M no Windows) mostra o mapa tático e a rota recomendada. Salas opcionais guardam suprimentos, inimigos e registros de exploração. Caixas recuperam munição, integridade e armadura.
-- Arsenal: selecione membros da equipe, uniforme, cor, capacete e arma (Darian, Brek e Galen). O uniforme de Darian altera velocidade e armadura; armas alteram dano, alcance, cadência, capacidade e recarga. O equipamento é salvo.
+- Arsenal: escolha o membro, arraste o modelo para girar 360°, aproxime/afaste com +/− e use os botões frente/costas. Personalize corpo, pele, cabelo, capacete, uniforme, cores, ombros, mochila e acessórios de arma (Darian, Brek e Galen). O uniforme de Darian altera velocidade e armadura; armas alteram dano, alcance, cadência, capacidade e recarga. O equipamento é salvo.
 - Campanha: Kareth → Veldran → nave abandonada. Prólogo e interlúdios com as artes originais do Livro I; glossário aberto por progresso. Veldran exige derrotar a rainha e colocar duas cargas. A identidade do androide permanece um mistério.
-- Checkpoints gravados localmente. Jogável sem conexão, sem login online obrigatório.
+- Nova campanha no menu principal: confirme o reinício e mantenha as personalizações. Uma campanha anterior fica disponível para restaurar. Checkpoints gravados localmente. Jogável sem conexão, sem login online obrigatório.
 
 ## Execução pelo código
 1. Instale a mesma versão do Godot indicada acima.
@@ -24,6 +24,14 @@ Cada push na branch main testa o jogo, gera APK e Windows, exporta o conteúdo P
 O APK 0.2.0, que já consultava as releases públicas via API, recebe 0.3.0 pelo mecanismo anterior. O conteúdo 0.3.0 também verifica o novo manifesto em segundo plano quando executado por um launcher anterior; a atualização é aplicada na próxima abertura do app. O APK 0.1.0 anterior à publicação do repositório ainda exige seu token de leitura opcional para obter o primeiro patch; o bootstrap original não pode ser modificado sem instalar outro APK. Nunca compartilhe token no chat nem o inclua no código.
 
 O launcher integrado permanece estável; atualizações de motor ou ABI exigem um instalador novo. Os testes automatizados verificam o cache legado, recusa de hash/tamanho/ABI incorretos, recuperação de pack corrompido, instalação real de um PCK e preservação do perfil. Depois de publicar, o CI consulta o manifesto e baixa o pack público sem credenciais.
+
+### 0.5.0 · Arsenal e campanha estendida
+- Geometria chanfrada original para placas, capacete, botas e armas; rostos com olhos, sobrancelhas, nariz, mandíbula e cabelo, mais opções de biotipo, pele, proteção, cor de luz, mochila e acessórios cosméticos.
+- Arsenal com três abas, visualização 360° por arraste, zoom, rotação automática opcional e vistas de frente/costas. As mudanças são persistidas e aplicadas aos modelos jogáveis.
+- Nova campanha com confirmação, preservação de equipamento e configurações e troca entre o progresso atual e o backup anterior.
+- 24 setores, 36 ligações, 12 objetivos principais e 11 áreas opcionais por capítulo. 46 ondas principais por capítulo, mais ameaças secundárias, elites, reforços e reposição de suprimentos entre ondas. Objetivo de ritmo: aproximadamente 30 minutos por capítulo, variando com a habilidade e exploração.
+- Migração dos saves anteriores por objetivos já concluídos e identificadores de setores; caches de suprimentos redesenhados reaparecem no mapa migrado. Cronômetro e total de ameaças no HUD.
+- Sem dependência de extensões externas. Os modelos ainda são procedurais e estilizados (não são personagens com rig anatômico e animação esquelética). Blender e glTF podem ser usados numa revisão futura.
 
 ### 0.4.0 · Exploração e Livro I
 - Câmera ortográfica elevada a aproximadamente 67°, distância vertical 31 m, campo de visão de 32,5 m (40 m na rainha).

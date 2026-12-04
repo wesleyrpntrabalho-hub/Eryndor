@@ -6,7 +6,7 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "0.4.0"
+const VERSION = "0.5.0"
 const CREW = ["Darian Voss","Brek Anvar","Galen Rusk","Neris Tavon","Sorin Edras","Toren Malk","Tessa Korr","Lysara Vael","Veyra Ossen"]
 const ROLES = ["Força de Exploração e Combate","Suporte tático","Comandante","Engenharia","Medicina e biologia","Piloto e navegador","Logística e comunicações","Cronista","Registro e apoio"]
 const TITLES = ["KARETH · A TEMPESTADE","VELDRAN · O NINHO","A NAVE ABANDONADA"]
@@ -56,6 +56,10 @@ var flash_time: float = 0
 var hits: int = 0
 var elapsed: float = 0
 var wave_active: bool = false
+var wave_round: int = 0
+var wave_limit: int = 0
+var reinforcement_delay: float = -1.0
+var campaign_kills: int = 0
 var enemies: Array = []
 var team: Array = []
 var effects: Array = []
@@ -93,6 +97,14 @@ var manual_update: Node
 var update_button: Button
 var preview_text: Label
 var options_box: VBoxContainer
+var wardrobe_tab=0
+var wardrobe_tabs: Array[Button]=[]
+var preview_yaw=PI
+var preview_zoom=7.7
+var preview_drag=-1
+var preview_mouse=false
+var preview_auto=false
+const CHARACTER_OPTIONS = [["suit",4,0],["color",6,0],["helmet",3,0],["weapon",4,0],["build",3,0],["skin",6,1],["hair",4,0],["visor",6,0],["shoulder",3,1],["pack",3,0],["attachment",4,0]]
 var rng = RandomNumberGenerator.new()
 var mouse_fire: bool = false
 var mouse_pos: Vector2 = Vector2.ZERO
@@ -125,7 +137,13 @@ func default_profile() -> Dictionary:
 		people.append({"suit": 0 if i<3 else 2,"color": i%M.COLORS.size(),"helmet":0 if i<3 else 2,"weapon":i%M.WEAPONS.size()})
 	people[0] = {"suit":0,"color":1,"helmet":0,"weapon":0}
 	people[1] = {"suit":1,"color":2,"helmet":1,"weapon":0}
-	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true,"journal":{}}
+	for i in people.size():
+		for option in CHARACTER_OPTIONS:
+			if not people[i].has(option[0]):people[i][option[0]]=option[2]
+		people[i].skin=i%6
+		people[i].hair=i%4
+		people[i].build=i%3
+	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true,"journal":{},"campaign_backup":{}}
 func load_profile() -> void:
 	profile = default_profile()
 	if FileAccess.file_exists("user://profile.json"):
@@ -139,9 +157,10 @@ func load_profile() -> void:
 		if not ch is Dictionary:
 			profile = default_profile()
 			break
-		for pair in [["suit",4],["color",6],["helmet",3],["weapon",4]]:
-			ch[pair[0]] = clampi(int(ch.get(pair[0],0)),0,pair[1]-1)
+		for pair in CHARACTER_OPTIONS:
+			ch[pair[0]] = clampi(int(ch.get(pair[0],pair[2])),0,pair[1]-1)
 	if not profile.journal is Dictionary:profile.journal={}
+	if not profile.campaign_backup is Dictionary:profile.campaign_backup={}
 	unlocked = clampi(int(profile.get("unlocked",0)),0,2)
 func save_profile() -> void:
 	profile.unlocked = unlocked
@@ -210,7 +229,7 @@ func track_camera(target: Vector3, delta: float, instant: bool = false) -> void:
 	var offset=Vector3(0,31,13)
 	var pos=focus+offset
 	camera.position=pos if instant else camera.position.lerp(pos,minf(delta*8,1))
-	var zoom=40.0 if active_stage==1 and stage_progress>=3 else 32.5
+	var zoom=40.0 if active_stage==1 and is_instance_valid(world) and stage_progress>=world.objective_rooms.size()-1 else 32.5
 	camera.size=zoom if instant else lerpf(camera.size,zoom,minf(delta*4,1))
 	camera.look_at(camera.position-offset,Vector3.UP)
 
@@ -324,17 +343,60 @@ func show_menu() -> void:
 	text_label(title,"E R Y N D O R",45,Color("#e1f3ed"),HORIZONTAL_ALIGNMENT_CENTER)
 	text_label(title,"PRIMEIRO CONTATO",19,Color("#c4b084"),HORIZONTAL_ALIGNMENT_CENTER)
 	text_label(title,"RPG DE AÇÃO • HORROR CÓSMICO",13,Color("#9caeb4"),HORIZONTAL_ALIGNMENT_CENTER)
-	var actions=layout(ui,.055,.63,.945,1,Vector4(0,0,0,-18))
+	var actions=layout(ui,.055,.59,.945,1,Vector4(0,0,0,-18))
+	actions.add_theme_constant_override("separation",7)
 	var cp=profile.get("checkpoint",{})
 	if cp is Dictionary and not cp.is_empty():
 		button(actions,"CONTINUAR CAMPANHA",func(): continue_campaign(),true)
 	else:
-		button(actions,"INICIAR CAMPANHA",func(): show_interlude(0),true)
+		button(actions,"INICIAR CAMPANHA" if not profile.finished else "REJOGAR CAMPANHA",show_new_campaign,true)
+	if not cp.is_empty():
+		button(actions,"NOVA CAMPANHA",show_new_campaign,false,48)
 	button(actions,"ARSENAL & PERSONALIZAÇÃO",show_wardrobe)
 	button(actions,"CAPÍTULOS",show_chapters)
 	button(actions,"ARQUIVO DO UNIVERSO",show_codex)
 	button(actions,"CONFIGURAÇÕES  /  ATUALIZAÇÕES",show_settings,false,47)
 	text_label(actions,"V"+VERSION+"  •  ATUALIZAÇÃO AUTOMÁTICA",13,Color("#8199a4"),HORIZONTAL_ALIGNMENT_CENTER)
+func campaign_snapshot() -> Dictionary:
+	return {"unlocked":unlocked,"finished":profile.finished,"checkpoint":profile.checkpoint.duplicate(true),"journal":profile.journal.duplicate(true)}
+
+func restart_campaign() -> void:
+	if not profile.checkpoint.is_empty() or profile.finished or unlocked>0:
+		profile.campaign_backup=campaign_snapshot()
+	unlocked=0
+	profile.finished=false
+	profile.checkpoint={}
+	profile.journal={}
+	save_profile()
+	show_interlude(0)
+
+func restore_campaign() -> void:
+	if profile.campaign_backup.is_empty():return
+	var backup=profile.campaign_backup.duplicate(true)
+	profile.campaign_backup=campaign_snapshot()
+	unlocked=clampi(int(backup.unlocked),0,2)
+	profile.finished=backup.finished
+	profile.checkpoint=backup.checkpoint
+	profile.journal=backup.journal
+	save_profile()
+	show_menu()
+
+func show_new_campaign() -> void:
+	if profile.checkpoint.is_empty() and not profile.finished and unlocked==0 and profile.campaign_backup.is_empty():
+		restart_campaign()
+		return
+	mode="menu"
+	reset_ui()
+	gradient_overlay()
+	var p=panel(ui,.045,.24,.955,.78,Vector4.ZERO,.98)
+	var v=layout(p,0,0,1,1,Vector4(20,20,-20,-20))
+	text_label(v,"NOVA CAMPANHA",32,Color("#d9eee8"))
+	text_label(v,"Recomeçar pelo Capítulo 1? Seu arsenal, aparência e configurações serão mantidos. O progresso atual será substituído; uma cópia da campanha anterior ficará disponível aqui.",19)
+	button(v,"CONFIRMAR NOVA CAMPANHA",restart_campaign,true,57)
+	if not profile.campaign_backup.is_empty():
+		button(v,"RESTAURAR CAMPANHA ANTERIOR",restore_campaign,false,53)
+	button(v,"CANCELAR",show_menu,false,48)
+
 func show_chapters() -> void:
 	mode="menu"
 	reset_ui()
@@ -350,50 +412,124 @@ func show_chapters() -> void:
 	button(v,"VOLTAR",show_menu)
 func show_wardrobe() -> void:
 	mode="wardrobe"
+	wardrobe_tab=0;preview_yaw=PI;preview_zoom=7.7;preview_drag=-1;preview_mouse=false;preview_auto=false
 	reset_ui()
 	showcase()
-	gradient_overlay()
-	var top=layout(ui,.055,.025,.945,.24)
-	text_label(top,"ARSENAL",37,Color("#e1f3ed"))
-	text_label(top,"PERSONALIZAÇÃO TÁTICA DA TRIPULAÇÃO",14,Color("#83bcb8"))
+	camera.position=Vector3(0,3.4,9)
+	camera.look_at(Vector3(0,.32,0))
+	camera.size=preview_zoom
+	# The 3D viewport stays unobstructed; only the top and bottom controls are opaque.
+	var top=layout(ui,.055,.018,.945,.175)
+	top.add_theme_constant_override("separation",4)
+	text_label(top,"ARSENAL  /  360°",30,Color("#e1f3ed"))
+	text_label(top,"PERSONALIZAÇÃO  ·  TRIPULAÇÃO",13,Color("#83bcb8"))
 	var roster=HBoxContainer.new()
 	top.add_child(roster)
-	button(roster,"‹",func(): picked=posmod(picked-1,CREW.size()); refresh_preview(),false,47)
-	preview_text=text_label(roster,"",20,Color("#e2efeb"),HORIZONTAL_ALIGNMENT_CENTER)
+	button(roster,"‹",func(): picked=posmod(picked-1,CREW.size()); refresh_preview(),false,44)
+	preview_text=text_label(roster,"",18,Color("#e2efeb"),HORIZONTAL_ALIGNMENT_CENTER)
 	preview_text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	button(roster,"›",func(): picked=posmod(picked+1,CREW.size()); refresh_preview(),false,47)
-	var bottom=panel(ui,.035,.53,.965,.98,Vector4.ZERO,.89)
-	options_box=layout(bottom,0,0,1,1,Vector4(14,12,-14,-12))
+	button(roster,"›",func(): picked=posmod(picked+1,CREW.size()); refresh_preview(),false,44)
+	var viewport_area=Control.new()
+	ui.add_child(viewport_area)
+	viewport_area.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	viewport_area.anchor_top=.175;viewport_area.anchor_bottom=.525
+	viewport_area.mouse_filter=Control.MOUSE_FILTER_STOP
+	viewport_area.gui_input.connect(preview_input)
+	var hint_box=layout(ui,.05,.51,.95,.60)
+	hint_box.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	hint_box.add_theme_constant_override("separation",2)
+	text_label(hint_box,"ARRASTE PARA GIRAR  •  RODA / + E − PARA ZOOM",12,Color("#b8d9d4"),HORIZONTAL_ALIGNMENT_CENTER)
+	var controls=HBoxContainer.new();hint_box.add_child(controls)
+	for item in [["FRENTE",func(): set_preview_angle(PI)],["COSTAS",func():set_preview_angle(0.0)],["−",func():zoom_preview(.65)],["+",func():zoom_preview(-.65)],["↻",func():preview_auto=not preview_auto]]:
+		var btn=button(controls,item[0],item[1],false,34)
+		btn.add_theme_font_size_override("font_size",15)
+		btn.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var bottom=panel(ui,.035,.608,.965,.985,Vector4.ZERO,.97)
+	var lower=layout(bottom,0,0,1,1,Vector4(12,10,-12,-10))
+	lower.add_theme_constant_override("separation",6)
+	var tabs=HBoxContainer.new();lower.add_child(tabs)
+	wardrobe_tabs.clear()
+	for i in range(3):
+		var index=i
+		var btn=button(tabs,["CORPO","ARMADURA","ARMA / KIT"][i],func():wardrobe_tab=index;refresh_preview(),i==0,38)
+		btn.add_theme_font_size_override("font_size",15)
+		btn.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		wardrobe_tabs.append(btn)
+	var scroll=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	lower.add_child(scroll)
+	options_box=VBoxContainer.new()
+	options_box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	options_box.add_theme_constant_override("separation",3)
+	scroll.add_child(options_box)
+	button(lower,"SALVAR E VOLTAR",func():save_profile();show_menu(),true,42)
 	refresh_preview()
+
+func set_preview_angle(angle: float) -> void:
+	preview_auto=false
+	preview_yaw=angle
+	if is_instance_valid(preview):preview.rotation.y=preview_yaw
+
+func zoom_preview(change: float) -> void:
+	preview_zoom=clampf(preview_zoom+change,6.4,10.5)
+	camera.size=preview_zoom
+
+func preview_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:preview_drag=event.index
+		elif event.index==preview_drag:preview_drag=-1
+	elif event is InputEventScreenDrag and event.index==preview_drag:
+		set_preview_angle(preview_yaw+event.relative.x*.012)
+	elif event is InputEventMouseButton and not OS.has_feature("mobile"):
+		if event.button_index==MOUSE_BUTTON_LEFT:preview_mouse=event.pressed
+		elif event.pressed and event.button_index==MOUSE_BUTTON_WHEEL_UP:zoom_preview(-.5)
+		elif event.pressed and event.button_index==MOUSE_BUTTON_WHEEL_DOWN:zoom_preview(.5)
+	elif event is InputEventMouseMotion and preview_mouse and not OS.has_feature("mobile"):
+		set_preview_angle(preview_yaw+event.relative.x*.012)
+
 func refresh_preview() -> void:
-	if is_instance_valid(preview): preview.queue_free()
+	if is_instance_valid(preview):preview.queue_free()
 	preview=M.soldier(profile.characters[picked],picked>=3)
 	preview.position=Vector3(0,.23,0)
-	preview.scale=Vector3.ONE*1.7
-	preview.rotation.y=PI*.7
+	preview.scale=Vector3.ONE*1.45
+	preview.rotation.y=preview_yaw
 	scene_world.add_child(preview)
 	preview_text.text=CREW[picked]+"\n"+ROLES[picked]
 	for child in options_box.get_children():
 		options_box.remove_child(child); child.queue_free()
+	for i in wardrobe_tabs.size():
+		wardrobe_tabs[i].add_theme_stylebox_override("normal",style(Color("#244b50") if i==wardrobe_tab else Color(0.04,.09,.13,.92),Color("#80c7bd") if i==wardrobe_tab else Color("#37505d"),1,5))
 	var p=profile.characters[picked]
-	add_option("UNIFORME",M.SUITS,"suit",p,4)
-	add_option("COR DO EQUIPAMENTO",M.PALETTES,"color",p,6)
-	add_option("CAPACETE",M.HELMETS,"helmet",p,3)
-	if picked<3:
-		add_option("ARMA PRINCIPAL",M.WEAPONS,"weapon",p,4)
-		var s=M.STATS[int(p.weapon)]
-		text_label(options_box,"%d tiros  /  %d reserva  ·  dano %d" % [s.mag,s.reserve,s.damage],15,Color("#8eafb7"))
+	if wardrobe_tab==0:
+		add_option("BIOTIPO",M.BUILDS,"build",p,3)
+		add_option("TOM DE PELE",M.SKINS,"skin",p,6)
+		add_option("CABELO",M.HAIR,"hair",p,4)
+		if picked<3:add_option("CAPACETE",M.HELMETS,"helmet",p,3)
+		if picked<3 and int(p.helmet)!=2:text_label(options_box,"Retire o capacete para conferir o rosto.",13,Color("#8eafb7"))
+	elif wardrobe_tab==1:
+		add_option("UNIFORME",M.SUITS,"suit",p,4)
+		add_option("COR DO EQUIPAMENTO",M.PALETTES,"color",p,6)
+		add_option("OMBROS",M.SHOULDER,"shoulder",p,3)
+		add_option("COR DO VISOR / LUZES",M.VISORS,"visor",p,6)
 	else:
-		text_label(options_box,"Função de apoio · equipamento não combatente",16,Color("#8eafb7"))
-	button(options_box,"SALVAR EQUIPAMENTO",func(): save_profile(); show_menu(),true,50)
+		add_option("MOCHILA TÁTICA",M.PACKS,"pack",p,3)
+		if picked<3:
+			add_option("ARMA PRINCIPAL",M.WEAPONS,"weapon",p,4)
+			add_option("ACESSÓRIO DA ARMA",M.ATTACHMENTS,"attachment",p,4)
+			var stats=M.STATS[int(p.weapon)]
+			text_label(options_box,"%d tiros  /  %d reserva  ·  dano %d" % [stats.mag,stats.reserve,stats.damage],14,Color("#8eafb7"))
+			text_label(options_box,"Acessórios e aparência são cosméticos.",13,Color("#8eafb7"))
+		else:text_label(options_box,"Função de apoio · equipamento não combatente",15,Color("#8eafb7"))
+
 func add_option(name: String, values: Array, key: String, p: Dictionary, count: int) -> void:
 	text_label(options_box,name,12,Color("#81aeb4"))
 	var row=HBoxContainer.new()
 	options_box.add_child(row)
-	button(row,"−",func(): p[key]=posmod(int(p[key])-1,count); save_profile(); refresh_preview(),false,36)
-	var l=text_label(row,str(values[int(p[key])]),19,Color("#dcece9"),HORIZONTAL_ALIGNMENT_CENTER)
+	button(row,"−",func(): p[key]=posmod(int(p[key])-1,count);save_profile();refresh_preview(),false,35)
+	var l=text_label(row,str(values[int(p[key])]),18,Color("#dcece9"),HORIZONTAL_ALIGNMENT_CENTER)
 	l.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	button(row,"+",func(): p[key]=posmod(int(p[key])+1,count); save_profile(); refresh_preview(),false,36)
+	button(row,"+",func(): p[key]=posmod(int(p[key])+1,count);save_profile();refresh_preview(),false,35)
 func show_codex() -> void:
 	mode="codex"
 	reset_ui()
@@ -561,7 +697,7 @@ func start_stage(which: int, restore: bool = false) -> void:
 	max_shield=[70.,100.,85.,60.][int(actor_cfg.suit)]
 	hp=100;shield=max_shield;ammo=weapon.mag;reserve=weapon.reserve
 	reload_time=0;fire_cd=0;melee_cd=0;elapsed=0;flash_time=0;hits=0
-	stage_progress=0;wave_active=false;squad_hp=100;queen_injured=false;blast_timer=0;charges=[]
+	stage_progress=0;wave_active=false;wave_round=0;wave_limit=0;reinforcement_delay=-1;campaign_kills=0;squad_hp=100;queen_injured=false;blast_timer=0;charges=[]
 	visited_rooms=[0];recorded_rooms=[];cleared_optional=[];side_active=false;side_room=-1;last_room=-2
 	aim=Vector3(0,0,-1);mouse_fire=false
 	aiming_light=SpotLight3D.new()
@@ -583,23 +719,32 @@ func start_stage(which: int, restore: bool = false) -> void:
 	if restore:
 		var cp=profile.get("checkpoint",{})
 		if cp is Dictionary and int(cp.get("stage",-1))==active_stage:
-			stage_progress=clampi(int(cp.get("progress",0)),0,4)
-			if int(cp.get("map_rev",0))==2:
+			var revision=int(cp.get("map_rev",0))
+			var old_progress=clampi(int(cp.get("progress",0)),0,4)
+			if revision>=3:
+				stage_progress=clampi(int(cp.get("progress",0)),0,world.objective_rooms.size())
+				elapsed=maxf(0,float(cp.get("elapsed",0)))
+				campaign_kills=maxi(0,int(cp.get("kills",0)))
+			else:
+				# Preserve the old objective completion in the extended route.
+				var old_route=[1,2,5,8] if active_stage==2 else [1,5,7,8]
+				stage_progress=0 if old_progress==0 else world.objective_rooms.find(old_route[old_progress-1])+1
+			if revision>=2:
 				var saved=Vector3(float(cp.get("x",world.start_pos.x)),0,float(cp.get("z",world.start_pos.z)))
 				actor.position=world.nearest_open(saved)
 				if cp.get("visited") is Array:visited_rooms=cp.visited.duplicate()
 				if cp.get("recorded") is Array:recorded_rooms=cp.recorded.duplicate()
 				if cp.get("cleared_optional") is Array:cleared_optional=cp.cleared_optional.duplicate()
 				var taken=cp.get("supplies",[])
-				if taken is Array:
+				# The order of supply caches changed: old caches respawn safely.
+				if revision>=3 and taken is Array:
 					for idx in taken:
 						if int(idx)>=0 and int(idx)<world.resupplies.size():
 							world.resupplies[int(idx)].taken=true
 							world.resupplies[int(idx)].node.queue_free()
 			else:
-				# Translate checkpoints from the old straight route to equivalent story sectors.
-				actor.position=world.start_pos if stage_progress==0 else world.landmarks[mini(stage_progress-1,3)]
-				for j in range(mini(stage_progress,4)):
+				actor.position=world.start_pos if stage_progress==0 else world.landmarks[stage_progress-1]
+				for j in range(stage_progress):
 					if world.objective_rooms[j] not in visited_rooms:visited_rooms.append(world.objective_rooms[j])
 			for i in team.size():
 				team[i].node.position=world.nearest_open(actor.position+Vector3((i%2*2-1)*1.3,0,1.9+i*.3))
@@ -615,7 +760,7 @@ func save_checkpoint() -> void:
 	var used: Array=[]
 	for i in world.resupplies.size():
 		if world.resupplies[i].taken:used.append(i)
-	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":2,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used}
+	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":3,"elapsed":elapsed,"kills":campaign_kills,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used}
 	save_profile()
 
 func target_point() -> Vector3:
@@ -633,13 +778,10 @@ func update_exploration() -> void:
 			hint.text="SETOR DESCOBERTO  ·  "+world.room_name(id)
 			save_checkpoint()
 	var room=world.rooms[id]
-	var threats=[[3,6],[4,6],[4,7,9]][active_stage]
-	if not wave_active and not side_active and id in threats and id not in cleared_optional and actor.position.distance_to(world.room_position(id))<4.0:
+	if not wave_active and not side_active and id in world.optional_rooms and id not in cleared_optional and actor.position.distance_to(world.room_position(id))<4.0:
 		side_active=true;side_room=id
-		var p=world.room_position(id)
-		for i in range(3 if active_stage!=2 else 4):
-			var angle=i*TAU/4+.4
-			spawn_enemy(0 if active_stage==0 else (1 if active_stage==1 else 4),p+Vector3(cos(angle)*5.0,0,sin(angle)*5.0))
+		wave_round=1;wave_limit=2 if id%3==0 else 1;reinforcement_delay=-1
+		spawn_group(world.room_position(id),id,5+id%3,true)
 		hint.text="AMEAÇA SECUNDÁRIA  ·  "+world.room_name(id)
 	if id in world.optional_rooms and id not in recorded_rooms and room.has("terminal") and actor.position.distance_to(room.terminal)<2.0:
 		recorded_rooms.append(id)
@@ -670,22 +812,23 @@ Linha turquesa: caminho recomendado",13,Color("#adc1c7"))
 	,true,50)
 
 func objective_text() -> String:
-	var texts=[
-		["Escolte os pesquisadores pela floresta","Atravesse a mata e proteja o grupo","Rompa a última barreira de parasitas","Alcance o portão de Kareth"],
-		["Localize o acesso ao ninho","Elimine os juvenis e avance pelas galerias","Destrua as criaturas adultas","Enfrente a rainha na câmara final"],
-		["Inspecione o corredor de acesso","Atravesse os compartimentos infestados","Limpe a área de contenção","Investigue a câmara isolada"]
-	]
-	if active_stage==1 and queen_injured and charges.size()<2: return "Neris ferida! Instale as duas cargas explosivas (%d/2)"%charges.size()
+	if active_stage==1 and queen_injured and charges.size()<2: return "Neris ferida! Instale as duas cargas (%d/2)"%charges.size()
 	if active_stage==1 and charges.size()==2 and blast_timer>0: return "Afaste-se! Cargas prestes a detonar"
-	return texts[active_stage][mini(stage_progress,3)]
+	if stage_progress>=world.objective_rooms.size():return "Setor seguro · alcance a extração"
+	var name=world.room_name(world.objective_rooms[stage_progress])
+	return ["Escoltar · ","Eliminar · ","Investigar · "][active_stage]+name
 func update_hud() -> void:
 	if not is_instance_valid(objective):return
 	hp_bar.value=hp;armor_bar.value=shield
 	squad_bar.value=squad_hp
 	ammo_label.text="%02d  /  %03d" %[ammo,reserve] if reload_time<=0 else "RECARREGANDO"
-	objective.text="%d/4  ·  "%mini(stage_progress+1,4)+objective_text()
+	var total=world.objective_rooms.size()
+	objective.text="%d/%d  ·  "%[mini(stage_progress+1,total),total]+objective_text()
 	var remaining=int(actor.position.distance_to(target_point())) if is_instance_valid(actor) else 0
-	status.text="AMEAÇAS: %d · EQUIPE: %d%%"%[enemies.size(),int(squad_hp)] if wave_active or side_active else "%s · %d/%d setores"%[world.room_name(world.room_at(actor.position)),visited_rooms.size(),world.rooms.size()]
+	var clock="%02d:%02d"%[int(elapsed)/60,int(elapsed)%60]
+	if wave_active or side_active:
+		status.text="ONDA %d/%d · %d AMEAÇAS · EQUIPE %d%% · %s"%[wave_round,wave_limit,enemies.size(),int(squad_hp),clock]
+	else:status.text="%s · %d/%d setores · %s"%[world.room_name(world.room_at(actor.position)),visited_rooms.size(),world.rooms.size(),clock]
 	if active_stage==1:
 		boss_bar.get_parent().get_parent().hide()
 		for e in enemies:
@@ -733,7 +876,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_ESCAPE:pause_game()
 		if event.keycode==KEY_M:show_map()
 func _process(delta: float) -> void:
-	if mode in ["menu","wardrobe","codex","settings"]:
+	if mode=="wardrobe":
+		if preview_auto:set_preview_angle(preview_yaw+delta*.6);preview_auto=true
+		return
+	if mode in ["menu","codex","settings"]:
 		if is_instance_valid(preview): preview.rotation.y+=delta*.30
 		return
 	if mode=="interlude":
@@ -844,7 +990,7 @@ func damage_enemy(e: Dictionary, damage: float) -> void:
 		hint.text="Neris: minhas pernas!  ·  Brek: Precisamos das cargas. Eu distraio a rainha!"
 		create_charges()
 	if e.hp<=0:
-		hits+=1
+		hits+=1;campaign_kills+=1
 		sparks(e.node.position+Vector3(0,.55,0),Color("#b97256"))
 		e.node.hide();e.node.queue_free()
 		e["dead"]=true
@@ -916,31 +1062,56 @@ func update_team(delta: float) -> void:
 				var ally_weapon=M.STATS[int(profile.characters[t.id].weapon)]
 				shoot(n.position+Vector3(0,1.12,0),dir,float(ally_weapon.range),float(ally_weapon.damage)*(.4 if enemy.kind!=3 else .25),true)
 				t.cd=maxf(.24,float(ally_weapon.delay)*2.6)+rng.randf_range(0,.16)
-func spawn_enemy(kind: int,position_at: Vector3) -> void:
+func spawn_enemy(kind: int,position_at: Vector3, elite: bool=false) -> void:
 	var n=M.alien(kind)
 	V.contact(n,.83 if kind!=3 else .88)
 	n.position=world.nearest_open(position_at,1.45 if kind==3 else .55)
 	scene_world.add_child(n)
-	var h=[38.,54.,105.,650.,78.][kind]
-	enemies.append({"node":n,"kind":kind,"hp":h,"max_hp":h,"cd":rng.randf_range(.5,1.2),"phase":rng.randf_range(0,TAU),"dead":false})
+	var h=[48.,68.,130.,860.,96.][kind]
+	if elite and kind!=3:
+		n.scale*=1.18
+		h*=1.7
+		var mark=M.ellipsoid(n,Vector3(0,.9,0),Vector3(.23,.11,.23),M.mat(Color("#ed784b"),.2,.7),10)
+		mark.name="EliteMarker"
+	enemies.append({"node":n,"kind":kind,"hp":h,"max_hp":h,"cd":rng.randf_range(.6,1.5),"phase":rng.randf_range(0,TAU),"dead":false,"elite":elite})
+
+func spawn_group(point: Vector3,room_id: int,count: int,secondary: bool=false) -> void:
+	var angle_offset=rng.randf_range(0,TAU)
+	for i in range(count):
+		var a=i*TAU/maxi(count,1)+angle_offset
+		var radius=5.6+float(i%3)*1.6
+		var p=point+Vector3(cos(a)*radius,0,sin(a)*radius)
+		if world.room_at(p)!=room_id:p=point+Vector3(cos(a)*4.2,0,sin(a)*4.2)
+		var kind=0 if active_stage==0 else (1 if active_stage==1 and (i%3!=0 or stage_progress<2) else (2 if active_stage==1 else 4))
+		var elite=not secondary and wave_round>1 and i%5==0
+		spawn_enemy(kind,p,elite)
+
+func spawn_round() -> void:
+	reinforcement_delay=-1
+	var room_id=side_room if side_active else int(world.objective_rooms[stage_progress])
+	var point=world.room_position(room_id)
+	if not side_active and active_stage==1 and stage_progress==world.objective_rooms.size()-1 and wave_round==wave_limit:
+		spawn_enemy(3,world.exit_pos)
+		spawn_group(point,room_id,6)
+		hint.text="RAINHA · Vigie as mandíbulas e as investidas. Proteja Neris."
+		return
+	var count=6+int(stage_progress/3)+wave_round*2
+	if side_active:count=5+room_id%3+wave_round
+	spawn_group(point,room_id,count,side_active)
+	hint.text=("REFORÇOS · " if wave_round>1 else "CONTATO · ")+world.room_name(room_id)+" • onda %d/%d"%[wave_round,wave_limit]
+
 func spawn_wave() -> void:
 	wave_active=true
-	var point=target_point()
-	if active_stage==1 and stage_progress==3:
-		spawn_enemy(3,world.exit_pos)
-		for i in range(5): spawn_enemy(1,point+Vector3((i%2*2-1)*(3.3+i*.3),0,-3-i*.86))
-		hint.text="RAINHA · Mantenha distância das mandíbulas e das investidas."
-		return
-	var count=[5,7,9,0][stage_progress] if active_stage==0 else [6,9,11,8][stage_progress]
-	if active_stage==0 and stage_progress==3: count=6
-	for i in range(count):
-		var a=i*TAU/maxi(count,1)
-		var r=4.5+float(i%3)*1.6
-		var p=point+Vector3(cos(a)*r,0,sin(a)*r)
-		if world.room_at(p)!=world.objective_rooms[stage_progress]:p=point+Vector3(cos(a)*3.6,0,sin(a)*3.6)
-		var kind=0 if active_stage==0 else (1 if active_stage==1 and (i%3!=0 or stage_progress==0) else (2 if active_stage==1 else 4))
-		spawn_enemy(kind,p)
-	hint.text=["BREK · Parasitas à frente! Proteja os pesquisadores.","SENSOR · Movimento biológico no perímetro. Elimine as ameaças.","BREK · Organismos nos corredores. Mantenham o setor sob controle."][active_stage]
+	wave_round=1
+	wave_limit=3 if stage_progress<2 else 4
+	spawn_round()
+
+func reward_group(final_group: bool=false) -> void:
+	# Combat attrition remains significant; supplies keep long missions viable.
+	reserve=mini(weapon.reserve*2,reserve+int(weapon.mag*(1.8 if final_group else 1.25)))
+	shield=minf(max_shield,shield+(25 if final_group else 12))
+	hp=minf(100,hp+(15 if final_group else 5))
+	squad_hp=minf(100,squad_hp+(18 if final_group else 7))
 func update_enemies(delta: float) -> void:
 	for i in range(enemies.size()-1,-1,-1):
 		var e=enemies[i]
@@ -961,12 +1132,22 @@ func update_enemies(delta: float) -> void:
 		var diff=waypoint-n.position
 		diff.y=0
 		var dir=diff.normalized()
-		var speed=[4.25,3.4,2.6,2.0,4.1][kind]
+		var speed=[4.0,3.5,2.9,2.0,4.05][kind]*(1.1 if e.get("elite",false) else 1.0)
+		if kind!=3:
+			# Keep packs from stacking in one spot; they surround the squad.
+			var separation=Vector3.ZERO
+			for other in enemies:
+				if other==e or other.dead or other.kind==3:continue
+				var apart=n.position-other.node.position
+				apart.y=0
+				var gap=apart.length()
+				if gap>.01 and gap<1.4:separation+=apart.normalized()*(1.4-gap)
+			if separation.length()>.01:dir=(dir+separation.limit_length(.65)).normalized()
 		var reach=5.2 if kind==3 else 1.15
 		if kind==3 and sin(elapsed*1.5)>.72:speed=5.7
 		if dist>reach:
 			var moved=world.move_pos(n.position,n.position+dir*minf(speed*delta,diff.length()),.55 if kind!=3 else 1.45)
-			if kind!=3 or world.room_at(moved)==world.objective_rooms[3]:n.position=moved
+			if kind!=3 or world.room_at(moved)==world.objective_rooms[-1]:n.position=moved
 		n.rotation.y=atan2(-dir.x,-dir.z)
 		var body=n.get_node_or_null("Body")
 		if kind==0:
@@ -977,7 +1158,7 @@ func update_enemies(delta: float) -> void:
 		else:body.position.y=sin(elapsed*10+e.phase)*.06
 		e.cd=maxf(0,float(e.cd)-delta)
 		if dist<reach+.35 and e.cd<=0 and world.line_clear(n.position,focus,.1):
-			var damage=[8,10,17,33,13][kind]
+			var damage=[8,10,17,33,13][kind]*(1.20 if e.get("elite",false) else 1.0)
 			if civilian: squad_hp=maxf(0,squad_hp-damage*.60)
 			else: hurt(damage)
 			e.cd=1.15 if kind!=3 else 1.8
@@ -1018,29 +1199,34 @@ func update_mission(delta: float) -> void:
 						sparks(e.node.position+Vector3(0,2,0),Color("#ffb36c"))
 						muzzle_flash(e.node.position+Vector3(0,2,0))
 				play_sound("blast")
-	if side_active and enemies.is_empty():
-		side_active=false
-		if side_room not in cleared_optional:cleared_optional.append(side_room)
-		hint.text="Área secundária segura. Continue explorando."
-		shield=minf(max_shield,shield+8)
-		save_checkpoint()
-	if stage_progress<4 and not wave_active and not side_active and actor.position.distance_to(target_point())<5.4 and world.room_at(actor.position)==world.objective_rooms[stage_progress]:
-		spawn_wave()
-	if wave_active and enemies.is_empty():
-		wave_active=false
-		stage_progress+=1
-		shield=minf(max_shield,shield+15)
-		if stage_progress>=4:
-			if actor.position.distance_to(world.exit_pos)<8.0:
-				finish_stage()
+	var total=world.objective_rooms.size()
+	if (side_active or wave_active) and enemies.is_empty():
+		if wave_round<wave_limit:
+			if reinforcement_delay<0:
+				reward_group()
+				reinforcement_delay=4.5 if side_active else 6.5
+				hint.text="REFORÇOS A CAMINHO · Recarregue e proteja a equipe."
 			else:
-				stage_progress=4
-				hint.text="Setor seguro. Avance até o ponto de extração."
-				save_checkpoint()
+				reinforcement_delay-=delta
+				if reinforcement_delay<=0:
+					wave_round+=1
+					spawn_round()
 			return
-		save_checkpoint()
-		hint.text="Setor seguro. Reagrupe-se e siga o sinal."
-	if stage_progress>=4 and not wave_active and not side_active and actor.position.distance_to(world.exit_pos)<5:
+		reward_group(true)
+		reinforcement_delay=-1
+		if side_active:
+			side_active=false
+			if side_room not in cleared_optional:cleared_optional.append(side_room)
+			hint.text="Área secundária segura · suprimentos recuperados."
+			save_checkpoint()
+		else:
+			wave_active=false
+			stage_progress+=1
+			save_checkpoint()
+			hint.text="Setor seguro · reagrupe-se e siga para o próximo sinal." if stage_progress<total else "Setor seguro · avance até a extração."
+	if stage_progress<total and not wave_active and not side_active and actor.position.distance_to(target_point())<5.4 and world.room_at(actor.position)==world.objective_rooms[stage_progress]:
+		spawn_wave()
+	if stage_progress>=total and not wave_active and not side_active and actor.position.distance_to(world.exit_pos)<5:
 		finish_stage()
 func finish_stage() -> void:
 	if active_stage>=2:
@@ -1190,57 +1376,72 @@ func play_sound(which: String) -> void:
 	if profile.get("sound",true) and sound_cache.has(which):
 		audio.stream=sound_cache[which];audio.play()
 func run_smoke() -> void:
-	# Automated headless integration, isolated by XDG_DATA_HOME in CI.
+	# Headless integration: every mandatory encounter and each group's transition.
 	var ok=true
 	show_wardrobe()
 	profile.characters[0].weapon=1
+	profile.characters[0].skin=4
+	profile.characters[0].attachment=3
+	set_preview_angle(1.0);zoom_preview(-.5)
 	refresh_preview()
-	if not is_instance_valid(preview):ok=false
+	if not is_instance_valid(preview) or absf(preview.rotation.y-1.0)>.01 or camera.size>=7.7:ok=false
 	save_profile()
 	load_profile()
-	if int(profile.characters[0].weapon)!=1:ok=false
+	if int(profile.characters[0].weapon)!=1 or int(profile.characters[0].skin)!=4 or int(profile.characters[0].attachment)!=3:ok=false
 	profile.characters[0].weapon=0
 	for i in range(3):
 		start_stage(i)
 		await get_tree().process_frame
-		if not is_instance_valid(actor) or world.landmarks.size()!=4:ok=false
-		for j in range(4):
+		var total=world.landmarks.size()
+		if not is_instance_valid(actor) or total!=12:ok=false
+		var groups=0;var foe_count=0
+		for j in range(total):
 			actor.position=target_point()
 			update_mission(.01)
 			if not wave_active or enemies.is_empty():ok=false;break
-			if j==0:
-				aim=(enemies[0].node.position-actor.position).normalized()
-				var old_ammo=ammo
-				fire_weapon()
-				if ammo!=old_ammo-1:ok=false
-				reload_weapon()
-				if reload_time<=0:ok=false
-				reload_time=0
-			for e in enemies:
-				if e.kind!=3 and not e.dead: damage_enemy(e,10000)
-				elif e.kind==3:
-					damage_enemy(e,560)
-					if not queen_injured:ok=false
-					for n in charge_nodes:
-						actor.position=n.position
-						update_mission(.01)
-					if charges.size()!=2:ok=false
-					update_mission(3.0)
-					if not e.dead:damage_enemy(e,10000)
-			update_enemies(.01)
-			if j==3:
-				actor.position=world.exit_pos
-			update_mission(.01)
-			if j<3 and stage_progress!=j+1:ok=false
+			var rounds=wave_limit
+			for r in range(rounds):
+				if enemies.is_empty() or wave_round!=r+1:ok=false;break
+				groups+=1;foe_count+=enemies.size()
+				if j==0 and r==0:
+					aim=(enemies[0].node.position-actor.position).normalized()
+					var old_ammo=ammo
+					fire_weapon()
+					if ammo!=old_ammo-1:ok=false
+					reload_weapon()
+					if reload_time<=0:ok=false
+					reload_time=0
+				for e in enemies:
+					if e.kind!=3 and not e.dead:damage_enemy(e,10000)
+					elif e.kind==3:
+						damage_enemy(e,1000)
+						if not queen_injured:ok=false
+						for n in charge_nodes:
+							actor.position=n.position
+							update_mission(.01)
+						if charges.size()!=2:ok=false
+						update_mission(3.0)
+						if not e.dead:damage_enemy(e,10000)
+				update_enemies(.01)
+				if j==total-1 and r==rounds-1:actor.position=world.exit_pos
+				update_mission(.01)
+				if r<rounds-1:
+					update_mission(7.0)
+				await get_tree().process_frame
+			if j<total-1 and stage_progress!=j+1:ok=false
 		if i<2 and mode!="interlude":ok=false
 		if i==2 and mode!="end":ok=false
-		print("ERYNDOR_STAGE_",i+1,": ",mode)
+		print("ERYNDOR_STAGE_",i+1,": ",mode," / ",groups," enemy groups / ",foe_count," foes")
 		show_menu()
 		await get_tree().process_frame
 	if not profile.get("finished",false):ok=false
+	var kit=profile.characters.duplicate(true)
+	restart_campaign()
+	if unlocked!=0 or profile.finished or profile.characters!=kit or mode!="interlude" or profile.campaign_backup.is_empty():ok=false
+	restore_campaign()
+	if not profile.finished or unlocked!=2 or profile.characters!=kit:ok=false
 	show_codex()
 	show_settings()
-	# Escape / pause and restore checkpoint.
 	start_stage(0)
 	pause_game()
 	if mode!="pause":ok=false
