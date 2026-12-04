@@ -6,7 +6,9 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "0.9.0"
+const VERSION = "1.0.0"
+const BattleFX = preload("res://src/combat_fx.gd")
+const BattleAudio = preload("res://src/combat_audio.gd")
 const FieldStory = preload("res://src/field_story.gd")
 const Pose = preload("res://src/pose.gd")
 const Combat = preload("res://src/combat_math.gd")
@@ -161,10 +163,9 @@ var mouse_pos: Vector2 = Vector2.ZERO
 var next_stage: int = 1
 var cut_index: int = 0
 var cut_pages: Array = []
-var audio: AudioStreamPlayer
-var impact_audio: AudioStreamPlayer
-var sound_cache: Dictionary = {}
-var hit_sounds: Array = []
+var battle_fx
+var battle_audio
+var step_distance=0.0
 var last_fps_label = 0.0
 
 func _ready() -> void:
@@ -172,11 +173,8 @@ func _ready() -> void:
 	load_profile()
 	canvas = CanvasLayer.new()
 	add_child(canvas)
-	audio = AudioStreamPlayer.new()
-	audio.volume_db = -13
-	add_child(audio)
-	impact_audio=AudioStreamPlayer.new();impact_audio.volume_db=-19;add_child(impact_audio)
-	create_sounds()
+	battle_audio=BattleAudio.new()
+	add_child(battle_audio)
 	show_menu()
 	if not OS.has_feature("editor") and not get_tree().root.has_meta("eryndor_auto_update_checked") and not "--smoke" in OS.get_cmdline_user_args():
 		legacy_update.call_deferred()
@@ -195,7 +193,7 @@ func default_profile() -> Dictionary:
 		people[i].skin=i%6
 		people[i].hair=i%4
 		people[i].build=i%3
-	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true,"journal":{},"campaign_backup":{},"aim_assist":true}
+	return {"characters":people,"unlocked":0,"finished":false,"checkpoint":{},"sound":true,"blood":true,"journal":{},"campaign_backup":{},"aim_assist":true}
 func load_profile() -> void:
 	profile = default_profile()
 	if FileAccess.file_exists("user://profile.json"):
@@ -233,6 +231,8 @@ func reset_ui() -> void:
 	touch = null
 	pause_panel = null
 func reset_world() -> void:
+	if is_instance_valid(battle_audio):battle_audio.set_scene(-1,bool(profile.get("sound",true)))
+	battle_fx=null
 	if is_instance_valid(scene_world):
 		remove_child(scene_world)
 		scene_world.queue_free()
@@ -618,9 +618,11 @@ func show_settings() -> void:
 	gradient_overlay()
 	var p=panel(ui,.04,.09,.96,.9,Vector4.ZERO,.96)
 	var v=layout(p,0,0,1,1,Vector4(20,20,-20,-20))
+	v.add_theme_constant_override("separation",8)
 	text_label(v,"CONFIGURAÇÕES",30,Color("#def4ed"))
 	text_label(v,"Controles, áudio e atualização do jogo",18,Color("#a4b8bc"))
 	button(v,"SOM: "+("LIGADO" if profile.sound else "DESLIGADO"),func(): profile.sound=not profile.sound; save_profile(); show_settings())
+	button(v,"SANGUE E FLUIDOS: "+("LIGADOS" if profile.blood else "DESLIGADOS"),func(): profile.blood=not profile.blood; save_profile(); show_settings(),false,44)
 	text_label(v,"CELULAR · DOIS ANALÓGICOS",17,Color("#83c3ba"))
 	text_label(v,"Esquerda: andar. Direita: segure para disparar e arraste para girar a mira, sem soltar. Cada analógico funciona independentemente.",15,Color("#a4b8bc"))
 	text_label(v,"ATUALIZAÇÕES AUTOMÁTICAS  ·  ATIVADAS",17,Color("#83c3ba"))
@@ -771,6 +773,10 @@ func start_stage(which: int, restore: bool = false) -> void:
 	world=W.new()
 	scene_world.add_child(world)
 	world.build(active_stage)
+	battle_fx=BattleFX.new();scene_world.add_child(battle_fx)
+	battle_fx.setup(world,active_stage,bool(profile.get("blood",true)))
+	battle_audio.set_scene(active_stage,bool(profile.get("sound",true)))
+	step_distance=0.0
 	actor_cfg=profile.characters[0].duplicate()
 	weapon=M.STATS[int(actor_cfg.weapon)]
 	actor=M.soldier(actor_cfg)
@@ -1163,6 +1169,7 @@ func resolve_aim(raw: Vector3,distance: float,assist: bool) -> void:
 		aim_distance=offset.length()
 
 func _process(delta: float) -> void:
+	if is_instance_valid(battle_audio):battle_audio.sync(bool(profile.get("sound",true)),mode=="play")
 	if mode=="wardrobe":
 		if preview_auto:set_preview_angle(preview_yaw+delta*.6);preview_auto=true
 		if is_instance_valid(preview):Pose.soldier(preview,delta)
@@ -1203,6 +1210,9 @@ func _process(delta: float) -> void:
 	var speed=[5.8,5.0,5.4,6.5][int(actor_cfg.suit)]*(1.32 if boost_time>0 else 1.0)
 	var pos=actor.position
 	actor.position=actor_move(pos,pos+movement*speed*delta)
+	step_distance+=actor.position.distance_to(pos)
+	if step_distance>=1.5:
+		step_distance=fmod(step_distance,1.5);play_sound("foot",-24.0)
 	track_camera(actor.position,delta)
 	movement_amount=movement.length()
 	if movement_amount>.15:formation_heading=movement.normalized()
@@ -1224,6 +1234,11 @@ func _process(delta: float) -> void:
 	aiming_light.look_at(aiming_light.position+aim*6+Vector3(0,-1.05,0),Vector3.UP)
 	update_aim_display()
 	world.tick(actor.position,target_point(),delta)
+	battle_fx.atmosphere(actor.position,delta)
+	# Slow light changes suggest cloud cover and unstable ship power without
+	# changing readability or introducing abrupt strobing.
+	if active_stage==0:sun.light_energy=1.15+.09*sin(elapsed*.42)+.035*sin(elapsed*1.15)
+	elif active_stage==2:sun.light_energy=.78+.038*sin(elapsed*.8)
 	update_exploration()
 	world.update_story_objects(actor.position)
 	update_team(delta)
@@ -1325,21 +1340,20 @@ func fire_weapon() -> void:
 	play_sound(["shot","shotgun","smg","carbine"][int(actor_cfg.weapon)])
 	var spread=float(weapon.spread)*(1+movement_amount*.32+recoil*.40)
 	var pellets=int(weapon.pellets)
-	var hit_any=false
 	for i in range(pellets):
 		var angle=0.0
 		if pellets>1:angle=0.0 if i==0 else (float((i+1)/2)/2.0)*spread*(-1 if i%2==1 else 1)
 		elif recoil>.12 or movement_amount>.15:angle=rng.randf_range(-spread,spread)
 		var ray=weapon_ray(actor,aim,aim_distance,float(weapon.range),angle)
 		var amount=float(weapon.damage)
-		if apply_shot(ray,amount,false,-1):hit_any=true
-	if hit_any:play_impact("confirm")
+		apply_shot(ray,amount,false,-1)
 	var muzzle=actor.get_node_or_null("Body/Gun/Muzzle")
 	if muzzle:
 		var start=Vector3(actor.position.x,muzzle.global_position.y,actor.position.z)
 		var offset=Combat.flat(muzzle.global_position-start)
 		var end=start+offset.normalized()*minf(offset.length(),world.shot_limit(start,offset.normalized(),offset.length()))
-		muzzle_flash(end)
+		muzzle_flash(end,aim,int(actor_cfg.weapon)==1)
+		battle_fx.casing(end,aim,int(actor_cfg.weapon)==1)
 	recoil=minf(1.2,recoil+[.29,.72,.20,.40][int(actor_cfg.weapon)])
 	Pose.kick(actor)
 
@@ -1348,27 +1362,31 @@ func apply_shot(ray: Dictionary,damage: float,ally: bool,source: int=-1) -> bool
 	var vec=finish-origin
 	if vec.length()>.02:
 		var beam=M.limb(scene_world,origin,finish,.022 if ally else .033,M.mat(Color("#f6cf91") if not ally else Color("#83d6ce"),0,1.65))
+		beam.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		effects.append({"node":beam,"time":.055})
 	if not ray.enemy.is_empty() and ray.enemy.hp>0:
 		var e: Dictionary=ray.enemy
 		var rel=Combat.flat(finish-e.node.position).rotated(Vector3.UP,-e.node.rotation.y)
 		var critical=rel.z<-.48*e.node.scale.z and e.kind!=3
-		damage_enemy(e,damage*(1.18 if critical else 1.0),source)
-		sparks(finish,Color("#ffca78") if critical else Color("#b5e5a2"))
+		damage_enemy(e,damage*(1.18 if critical else 1.0),source,finish,vec.normalized())
+		if not profile.get("blood",true):sparks(finish,Color("#ffca78") if critical else Color("#b5e5a2"))
 		if not ally and is_instance_valid(touch):
 			touch.show_hit(camera.unproject_position(finish),e.dead,critical)
 		return true
-	if ray.blocked:sparks(finish,Color("#b8bdc2"))
+	if ray.blocked:
+		sparks(finish,Color("#b8bdc2"));battle_fx.metal(finish,vec.normalized())
+		play_spatial("metal",finish,-23.0)
 	return false
 
 func shoot(origin: Vector3,dir: Vector3,reach: float,damage: float,ally: bool) -> void:
 	apply_shot(trace_ray(origin,dir,reach),damage,ally)
 
-func damage_enemy(e: Dictionary, damage: float, source: int=-1) -> void:
+func damage_enemy(e: Dictionary, damage: float, source: int=-1,impact: Vector3=Vector3.INF,direction: Vector3=Vector3.ZERO) -> void:
 	if e.dead:return
 	if e.kind==3 and not queen_injured:damage*=.54
 	if e.kind==3 and queen_injured and charges.size()<2:damage*=.12
 	if e.kind==3 and charges.size()==2 and blast_timer>0:damage*=.35
+	var fresh_hit=float(e.hit_time)<=.10
 	e.hp-=damage
 	e.hit_time=.24;e.target_id=source;e.retarget=1.15
 	if e.kind!=3:
@@ -1383,15 +1401,27 @@ func damage_enemy(e: Dictionary, damage: float, source: int=-1) -> void:
 		for t in team:
 			if t.id==3:
 				t.injured=true;t.tag.text="NERIS · FERIDA"
+				if is_instance_valid(battle_fx):battle_fx.fluid(t.node.position+Vector3.UP*.5,t.node.position-e.node.position,BattleFX.HUMAN_BLOOD,45.0,t.node.position,true)
+				play_spatial("hit",t.node.position,-15.0)
 		hint.text="Neris: minhas pernas!  ·  Brek: Precisamos das cargas. Eu distraio a rainha!"
 		create_charges()
+	var body:Vector3=e.node.position
+	var at=impact if impact.is_finite() else body+Vector3.UP*(.85 if e.kind!=3 else 1.7)
+	# Logical hit volumes are evaluated in XZ; place fluids at the actual
+	# creature body's height instead of the soldier's muzzle height.
+	at.y=clampf(at.y,.18,body.y+(2.45 if e.kind==3 else float(e.node.scale.y)*1.23))
+	if direction.length_squared()<.01 and is_instance_valid(actor):direction=body-actor.position
+	if is_instance_valid(battle_fx):
+		if fresh_hit or e.hp<=0:battle_fx.enemy_fluid(int(e.kind),at,direction,damage,body,e.hp<=0)
+		else:battle_fx.particle(at,direction.normalized()*1.7+Vector3.UP, BattleFX.BLOOD[e.kind],Vector3(.08,.14,.08),.35,true,true)
+	if fresh_hit or e.hp<=0:play_spatial("flesh",at,-17.5)
 	if e.hp<=0:
 		hits+=1;campaign_kills+=1
 		clear_warning(e)
-		sparks(e.node.position+Vector3(0,.55,0),Color("#b97256"))
 		e.tag.hide()
+		play_spatial("queen" if e.kind==3 else "creature",body,-22.0)
 		e["dead"]=true
-		# Brief collapse rather than enemies disappearing before the shot lands.
+		# The body collapses and remains as a non-interactive scene prop.
 		effects.append({"node":e.node,"time":.70,"collapse":true,"duration":.70})
 func melee() -> void:
 	if mode!="play" or melee_cd>0:return
@@ -1400,7 +1430,7 @@ func melee() -> void:
 	play_sound("blade")
 	for e in enemies:
 		if e.hp>0 and actor.position.distance_to(e.node.position)<(3.6 if e.kind==3 else 2.35) and world.line_clear(actor.position,e.node.position,.1):
-			damage_enemy(e,46)
+			damage_enemy(e,46,-1,e.node.position+Vector3.UP*.75,e.node.position-actor.position)
 	var mesh=TorusMesh.new()
 	mesh.inner_radius=1.4;mesh.outer_radius=1.62
 	var fx=M.shape(scene_world,mesh,actor.position+Vector3(0,.9,0),M.mat(Color("#f5aa55"),0,1.4))
@@ -1465,26 +1495,33 @@ func detonate_grenade(at: Vector3) -> void:
 		if e.dead:continue
 		var dist=Combat.flat(e.node.position-at).length()
 		if dist<=GRENADE_RADIUS and world.line_clear(at,e.node.position,.05):
-			damage_enemy(e,95.0*lerpf(1.0,.38,dist/GRENADE_RADIUS))
+			damage_enemy(e,95.0*lerpf(1.0,.38,dist/GRENADE_RADIUS),-1,e.node.position+Vector3.UP*.60,e.node.position-at)
 			if not e.dead and e.kind!=3:e.stagger=maxf(float(e.stagger),.6)
 	# Conventional damage still passes through the queen's story-state guard.
 	var ring=tactical_ring(scene_world,at+Vector3.UP*.10,GRENADE_RADIUS*.50,Color(1.0,.60,.19,.85))
 	effects.append({"node":ring,"time":.32,"expand":3.0})
-	muzzle_flash(at+Vector3.UP*.42)
+	muzzle_flash(at+Vector3.UP*.42,Vector3.UP,true)
+	battle_fx.explosion(at)
 	sparks(at+Vector3.UP*.4,Color("#e6a86a"))
-	play_sound("blast")
+	play_spatial("blast",at,-9.0)
 
-func muzzle_flash(at: Vector3) -> void:
-	var fx=M.ellipsoid(scene_world,at,Vector3(.19,.20,.33),M.mat(Color("#fff1c4"),0,2.8),8)
-	effects.append({"node":fx,"time":.065,"expand":1.8})
-	var halo=M.ellipsoid(scene_world,at,Vector3(.33,.30,.48),M.mat(Color(1.0,.52,.15,.32),0,1.3),8)
+func muzzle_flash(at: Vector3,dir: Vector3=Vector3.FORWARD,heavy: bool=false) -> void:
+	var facing=dir.normalized()
+	if facing.length_squared()<.01:facing=Vector3.FORWARD
+	var core=M.ellipsoid(scene_world,at+facing*.17,Vector3(.15,.15,.46)*(1.35 if heavy else 1.0),M.mat(Color("#fff1c4"),0,3.5),8)
+	core.quaternion=Quaternion(Vector3.BACK,facing)
+	core.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	effects.append({"node":core,"time":.065,"expand":1.8})
+	var halo=M.ellipsoid(scene_world,at+facing*.10,Vector3(.31,.27,.55),M.mat(Color(1.0,.52,.15,.32),0,1.5),8)
+	halo.quaternion=core.quaternion;halo.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	effects.append({"node":halo,"time":.05,"expand":3.0})
-	var l=OmniLight3D.new();l.position=at;l.light_color=Color("#ffe0ac");l.light_energy=2.3;l.omni_range=4
-	scene_world.add_child(l);effects.append({"node":l,"time":.06})
+	var l=OmniLight3D.new();l.position=at;l.light_color=Color("#ffe0ac");l.light_energy=3.1 if heavy else 2.3;l.omni_range=5 if heavy else 3.8
+	scene_world.add_child(l);effects.append({"node":l,"time":.075})
 func sparks(at: Vector3,col: Color=Color("#ffbb76")) -> void:
 	for i in range(4):
 		var vel=Vector3(rng.randf_range(-2.7,2.7),rng.randf_range(.55,3.4),rng.randf_range(-2.7,2.7))
 		var fx=M.limb(scene_world,at,at+vel.normalized()*.21,.033,M.mat(col,0,1.45))
+		fx.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		effects.append({"node":fx,"time":rng.randf_range(.12,.27),"velocity":vel})
 
 func update_effects(delta: float) -> void:
@@ -1500,8 +1537,12 @@ func update_effects(delta: float) -> void:
 			if fx.has("collapse"):
 				Pose.alien_collapse(fx.node,clampf(1.0-float(fx.time)/float(fx.duration),0,1))
 		if effects[i].time<=0:
-			if is_instance_valid(effects[i].node):effects[i].node.queue_free()
+			if is_instance_valid(effects[i].node):
+				if effects[i].has("collapse") and is_instance_valid(battle_fx):
+					Pose.alien_collapse(effects[i].node,1.0);battle_fx.retain_corpse(effects[i].node)
+				else:effects[i].node.queue_free()
 			effects.remove_at(i)
+	if is_instance_valid(battle_fx):battle_fx.tick(delta)
 func radio(message: String,urgent: bool=false) -> void:
 	if combat_radio_cd>0 and not urgent:return
 	if is_instance_valid(hint):hint.text=message
@@ -1636,10 +1677,13 @@ func ally_record(id: int) -> Dictionary:
 		if t.id==id:return t
 	return {}
 
-func hurt_ally(t: Dictionary,damage: float) -> void:
+func hurt_ally(t: Dictionary,damage: float,from: Vector3=Vector3.INF) -> void:
 	if t.is_empty() or t.injured or t.down:return
 	t.hp=maxf(0,float(t.hp)-damage*(.72 if t.id<=2 else .83))
 	Pose.hit(t.node)
+	var direction=t.node.position-from if from.is_finite() else Vector3.FORWARD.rotated(Vector3.UP,t.node.rotation.y)
+	if is_instance_valid(battle_fx):battle_fx.fluid(t.node.position+Vector3.UP*.87,direction,BattleFX.HUMAN_BLOOD,damage,t.node.position,t.hp<=0)
+	play_spatial("hit",t.node.position,-18.0)
 	if t.hp<=0:
 		t.down=true
 		radio("%s: sem mobilidade! Darian, preciso de ajuda!"%CREW[t.id].get_slice(" ",0),true)
@@ -1752,17 +1796,21 @@ func update_team(delta: float) -> void:
 			if not focus_enemy.is_empty():
 				var dir=Combat.flat(focus_enemy.node.position-n.position).normalized()
 				if t.cd<=0 and t.reload<=0:
-					if t.mag<=0:t.reload=float(ally_weapon.reload)*1.25
+					if t.mag<=0:
+						t.reload=float(ally_weapon.reload)*1.25;play_spatial("reload",n.position,-26.0)
 					else:
 						var dist=n.position.distance_to(focus_enemy.node.position)
 						Pose.prepare_fire(n)
 						var ray=weapon_ray(n,dir,dist,float(ally_weapon.range),rng.randf_range(-.012,.012))
 						apply_shot(ray,float(ally_weapon.damage)*(.48 if focus_enemy.kind!=3 else .28),true,t.id)
+						play_spatial(["shot","shotgun","smg","carbine"][int(profile.characters[t.id].weapon)],n.position,-22.5)
 						t.mag-=1;t.cd=maxf(.28,float(ally_weapon.delay)*2.9)+rng.randf_range(0,.12)
 						var muzzle=n.get_node_or_null("Body/Gun/Muzzle")
 						if muzzle:
 							var glow=M.ellipsoid(scene_world,muzzle.global_position,Vector3(.14,.14,.22),M.mat(Color("#fff0c9"),0,2.5),8)
+							glow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 							effects.append({"node":glow,"time":.05})
+							if world.is_open(muzzle.global_position):battle_fx.casing(muzzle.global_position,dir)
 						Pose.kick(n)
 		elif t.support_cd<=0 and n.position.distance_to(actor.position)<5.5 and world.line_clear(n.position,actor.position,.12):
 			if t.id==4 and hp<76:
@@ -1895,6 +1943,7 @@ func start_enemy_attack(e: Dictionary,focus: Vector3) -> void:
 	warning.scale=Vector3(radius,1,radius);warning.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	e.warning=warning
 	if kind==3:radio("BREK · Investida da rainha! Saiam da área marcada!",true)
+	play_spatial("queen" if kind==3 else "creature",n.position,-18.0 if kind==3 else -25.0)
 
 func enemy_hit_near(e: Dictionary,at: Vector3,radius: float) -> bool:
 	# Check a real swept hit radius and wall visibility, rather than unavoidable
@@ -1909,8 +1958,8 @@ func enemy_hit_near(e: Dictionary,at: Vector3,radius: float) -> bool:
 		if d<best and world.line_clear(n.position,t.node.position,.1):victim=t.id;best=d
 	if victim==-2:return false
 	var damage=[8.,10.,18.,33.,13.][e.kind]*(1.2 if e.elite else 1.0)
-	if victim<0:hurt(damage)
-	else:hurt_ally(ally_record(victim),damage)
+	if victim<0:hurt(damage,n.position)
+	else:hurt_ally(ally_record(victim),damage,n.position)
 	return true
 
 func launch_projectile(e: Dictionary) -> void:
@@ -1919,6 +1968,7 @@ func launch_projectile(e: Dictionary) -> void:
 	var origin=n.position+Vector3.UP*.65+dir*.65
 	var orb=M.ellipsoid(scene_world,origin,Vector3(.22,.20,.22),M.mat(Color("#b7e974"),0,1.6),10)
 	projectiles.append({"node":orb,"dir":dir,"life":2.2,"damage":14.0})
+	play_spatial("acid",origin,-23.0)
 
 func update_projectiles(delta: float) -> void:
 	for i in range(projectiles.size()-1,-1,-1):
@@ -1932,13 +1982,14 @@ func update_projectiles(delta: float) -> void:
 		var end=limit<step-.01 or p.life<=0
 		if not end:
 			if Combat.flat(actor.position-node.position).length()<.7 and world.line_clear(old,actor.position,.03):
-				hurt(p.damage);end=true
+				hurt(p.damage,old);end=true
 			else:
 				for t in team:
 					if not t.down and not t.injured and Combat.flat(t.node.position-node.position).length()<.65 and world.line_clear(old,t.node.position,.03):
-						hurt_ally(t,p.damage);end=true;break
+						hurt_ally(t,p.damage,old);end=true;break
 		if end:
-			sparks(node.position,Color("#b6df78"));node.queue_free();projectiles.remove_at(i)
+			sparks(node.position,Color("#b6df78"));battle_fx.puff(node.position,Vector3.UP*.45,.36,Color(.45,.64,.24,.45),.9)
+			play_spatial("acid",node.position,-24.0);node.queue_free();projectiles.remove_at(i)
 
 func update_enemies(delta: float) -> void:
 	for i in range(enemies.size()-1,-1,-1):
@@ -2007,14 +2058,18 @@ func update_enemies(delta: float) -> void:
 			if separation.length()>.01:dir=(dir+separation.limit_length(.65)).normalized()
 		if dist>.9:enemy_move(e,dir,minf(speed*delta,diff.length()))
 		if dir.length_squared()>.01:n.rotation.y=atan2(-dir.x,-dir.z)
-func hurt(amount: float) -> void:
+func hurt(amount: float,from: Vector3=Vector3.INF) -> void:
 	if field_time>0:amount*=.60
 	var absorbed=minf(shield,amount*.77)
 	shield-=absorbed
 	hp=maxf(0,hp-(amount-absorbed))
 	Pose.hit(actor)
 	flash_time=.38
-	play_sound("hit")
+	var direction=actor.position-from if from.is_finite() else -aim
+	if is_instance_valid(battle_fx):
+		if absorbed>0:battle_fx.metal(actor.position+Vector3.UP*1.1,direction.normalized())
+		if amount-absorbed>.01:battle_fx.fluid(actor.position+Vector3.UP*.94,direction,BattleFX.HUMAN_BLOOD,amount-absorbed,actor.position,hp<=0)
+	play_sound("armor" if absorbed>0 else "hit",-12.0)
 func create_charges() -> void:
 	var p=world.exit_pos+Vector3(0,0,4)
 	for pos in [p+Vector3(-6.0,0,-2),p+Vector3(6.0,0,-4)]:
@@ -2045,7 +2100,8 @@ func update_mission(delta: float) -> void:
 					if e.kind==3:
 						damage_enemy(e,230)
 						sparks(e.node.position+Vector3(0,2,0),Color("#ffb36c"))
-						muzzle_flash(e.node.position+Vector3(0,2,0))
+						muzzle_flash(e.node.position+Vector3(0,2,0),Vector3.UP,true)
+						battle_fx.explosion(e.node.position)
 				play_sound("blast")
 	var total=world.objective_rooms.size()
 	if (side_active or wave_active) and enemies.is_empty():
@@ -2203,30 +2259,15 @@ func show_end() -> void:
 	button(v,"ARQUIVO DO UNIVERSO",show_codex,true,50)
 	button(v,"MENU PRINCIPAL",show_menu,false,46)
 
-func create_sounds() -> void:
-	var specs={"confirm":[.07,1200.,.10],"shotgun":[.19,72.,.84],"smg":[.075,175.,.57],"carbine":[.13,200.,.65],"shot":[.12,105.,.65],"reload":[.19,560.,.18],"blade":[.24,300.,.20],"hit":[.13,70.,.55],"blast":[.52,48.,.75]}
-	for key in specs:
-		var s=specs[key]
-		var stream=AudioStreamWAV.new()
-		stream.format=AudioStreamWAV.FORMAT_16_BITS
-		stream.mix_rate=22050
-		var samples=PackedByteArray()
-		var count=int(float(s[0])*22050)
-		samples.resize(count*2)
-		for i in count:
-			var t=float(i)/22050
-			var env=pow(1-float(i)/count,3)
-			var freq=float(s[1])
-			var value=(sin(TAU*(freq*t-freq*.7*t*t))*.32+rng.randf_range(-1,1)*float(s[2]))*env
-			samples.encode_s16(i*2,int(clampf(value,-1,1)*24500))
-		stream.data=samples
-		sound_cache[key]=stream
-func play_sound(which: String) -> void:
-	if profile.get("sound",true) and sound_cache.has(which):
-		audio.stream=sound_cache[which];audio.play()
-func play_impact(which: String) -> void:
-	if profile.get("sound",true) and sound_cache.has(which):
-		impact_audio.stream=sound_cache[which];impact_audio.play()
+func play_sound(which: String,volume: float=-13.0) -> void:
+	if is_instance_valid(battle_audio) and profile.get("sound",true):battle_audio.play(which,volume)
+
+func play_spatial(which: String,at: Vector3,volume: float) -> void:
+	if not is_instance_valid(battle_audio) or not is_instance_valid(actor) or not profile.get("sound",true):return
+	var distance=actor.position.distance_to(at)
+	if distance>29.0:return
+	battle_audio.play(which,volume,distance,not world.line_clear(actor.position,at,0.0))
+
 func run_smoke() -> void:
 	# Headless integration: every mandatory encounter and each group's transition.
 	var ok=true

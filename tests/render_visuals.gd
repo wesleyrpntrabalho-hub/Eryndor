@@ -108,6 +108,30 @@ func run() -> void:
 	await capture("Eryndor-Mapa-Exploracao.png")
 	game.show_mission_journal()
 	await capture("Eryndor-Diario.png")
+	# Actual battle aftermath at each biome with organic and metal effects.
+	for stage in 3:
+		game.start_stage(stage)
+		game.set_process(false)
+		var origin:Vector3=game.world.room_position(game.world.objective_rooms[0])
+		game.actor.position=origin+Vector3(0,0,4.0)
+		game.track_camera(game.actor.position,1,true)
+		var kind=[0,2,4][stage]
+		for i in range(5):
+			var pos=origin+Vector3((i%3-1)*2.5,0,-float(i/3)*2.5)
+			game.spawn_enemy(kind,pos)
+			var e=game.enemies[0]
+			var old:Vector3=e.node.position
+			game.damage_enemy(e,9999,-1,old+Vector3.UP*.6,old-game.actor.position)
+			game.update_enemies(.01)
+			for j in 16:game.update_effects(.05)
+		game.spawn_enemy(kind,origin+Vector3.FORWARD*4.5)
+		var pos:Vector3=game.enemies[0].node.position
+		game.resolve_aim((pos-game.actor.position).normalized(),7,false)
+		game.fire_weapon()
+		game.detonate_grenade(origin+Vector3.LEFT*3.6)
+		game.update_effects(.05)
+		game.update_aim_display();game.update_hud()
+		await capture("Eryndor-Combate-Realista-%d.png"%(stage+1))
 	game.set_process(true)
 	game.show_interlude(1)
 	game.cut_index=3
