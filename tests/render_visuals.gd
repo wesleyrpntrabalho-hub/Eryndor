@@ -8,7 +8,7 @@ func capture(file: String) -> void:
 	var img=root.get_texture().get_image()
 	if img!=null and not img.is_empty():
 		img.save_png("res://dist/"+file)
-		if "--qa-images" in OS.get_cmdline_user_args() and file in ["Eryndor-Menu.png","Eryndor-Menu-Campanha.png","Eryndor-Interface.png","Eryndor-Arsenal.png","Eryndor-Mapa-Tatico.png","Eryndor-Capitulos.png"]:
+		if "--qa-images" in OS.get_cmdline_user_args() and file in ["Eryndor-Menu.png","Eryndor-Menu-Campanha.png","Eryndor-Interface.png","Eryndor-Arsenal.png","Eryndor-Mapa-Tatico.png","Eryndor-Capitulos.png","Eryndor-Rainha-Varredura.png","Eryndor-Acido.png"]:
 			var small=img.duplicate()
 			small.resize(270,480,Image.INTERPOLATE_LANCZOS)
 			print("ERYNDOR_QA_IMAGE ",file," ",Marshalls.raw_to_base64(small.save_jpg_to_buffer(.76)))
@@ -88,6 +88,15 @@ func run() -> void:
 	game.track_camera(game.actor.position,1,true)
 	game.wave_active=true;game.wave_round=4;game.wave_limit=4;game.spawn_round()
 	await capture("Eryndor-Rainha.png")
+	game.set_process(false)
+	for e in game.enemies:
+		if e.kind!=3:continue
+		e.attack_index=1
+		game.start_enemy_attack(e,game.actor.position)
+		game.update_hud()
+		await capture("Eryndor-Rainha-Varredura.png")
+		game.enemy_recover(e,.6)
+		break
 	game.show_map()
 	await capture("Eryndor-Mapa-Tatico.png")
 	game.start_stage(2)
@@ -105,6 +114,16 @@ func run() -> void:
 	for j in range(12):P.soldier(game.actor,.016)
 	game.update_aim_display();game.update_hud()
 	await capture("Eryndor-Taticas.png")
+	var center=game.world.room_position(1)
+	game.actor.position=center
+	game.track_camera(center,1,true)
+	game.spawn_acid(game.world.nearest_open(center+Vector3.FORWARD*2.6,.4))
+	game.spawn_enemy(4,center+Vector3.FORWARD*6,false,"corrosive")
+	var hostile=game.enemies.back()
+	game.start_enemy_attack(hostile,center)
+	hostile.tag.visible=true
+	game.update_hud()
+	await capture("Eryndor-Acido.png")
 	game.start_stage(0)
 	game.set_process(false)
 	var sensor=game.world.story_objects[0]

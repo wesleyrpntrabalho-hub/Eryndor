@@ -6,7 +6,8 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "1.1.1"
+const VERSION = "1.2.0"
+const Tactics = preload("res://src/enemy_tactics.gd")
 const UI = preload("res://src/interface.gd")
 const BattleFX = preload("res://src/combat_fx.gd")
 const BattleAudio = preload("res://src/combat_audio.gd")
@@ -63,6 +64,7 @@ var order_button: Button
 var assist_button: Button
 var combat_radio_cd=0.0
 var projectiles: Array=[]
+var acid_pools: Array=[]
 const GRENADE_MAX=4
 const GRENADE_RADIUS=3.6
 const FIELD_DURATION=5.0
@@ -146,6 +148,7 @@ var hp_bar: ProgressBar
 var armor_bar: ProgressBar
 var squad_bar: ProgressBar
 var boss_bar: ProgressBar
+var boss_caption: Label
 var flash_rect: ColorRect
 var pause_panel: Control
 var update_label: Label
@@ -245,6 +248,7 @@ func reset_world() -> void:
 	enemies.clear()
 	effects.clear()
 	projectiles.clear()
+	acid_pools.clear()
 	grenades.clear()
 	dialogue_queue.clear();dialogue_line="";dialogue_left=0.0;dialogue_total=0.0;dialogue_hold=0.0;dialogue_last_hint=""
 	team.clear()
@@ -877,7 +881,7 @@ func init_hud() -> void:
 	var boss_panel=panel(ui,.08,.269,.92,.323,Vector4.ZERO,.93)
 	boss_panel.accent=UI.DANGER
 	var bv=layout(boss_panel,0,0,1,1,Vector4(12,4,-12,-4));bv.add_theme_constant_override("separation",4)
-	text_label(bv,"HOSTIL ALFA  /  RAINHA DO NINHO",13,UI.DANGER,HORIZONTAL_ALIGNMENT_CENTER)
+	boss_caption=text_label(bv,"HOSTIL ALFA  /  RAINHA DO NINHO",13,UI.DANGER,HORIZONTAL_ALIGNMENT_CENTER)
 	boss_bar=bar(bv,Color("#d48470"),100,8,20);boss_panel.hide()
 	flash_rect=ColorRect.new()
 	flash_rect.color=Color(.90,.17,.11,0)
@@ -1168,6 +1172,7 @@ func update_hud() -> void:
 			if int(e.kind)==3:
 				boss_bar.get_parent().get_parent().show()
 				boss_bar.value=100*float(e.hp)/float(e.max_hp)
+				boss_caption.text=queen_caption()
 	flash_rect.color.a=flash_time*.95
 # Touch ownership is explicit. Only real buttons claim new presses;
 # decorative HUD panels, radio captions and read-only indicators never do.
@@ -1506,7 +1511,11 @@ func apply_shot(ray: Dictionary,damage: float,ally: bool,source: int=-1) -> bool
 		var e: Dictionary=ray.enemy
 		var rel=Combat.flat(finish-e.node.position).rotated(Vector3.UP,-e.node.rotation.y)
 		var critical=rel.z<-.48*e.node.scale.z and e.kind!=3
-		damage_enemy(e,damage*(1.18 if critical else 1.0),source,finish,vec.normalized())
+		var factor=Tactics.shot_factor(e.role,rel/e.node.scale)
+		if e.role=="guard":
+			critical=factor>1.0
+			if factor<1.0:battle_fx.metal(finish,vec.normalized())
+		damage_enemy(e,damage*factor*(1.18 if critical and e.role!="guard" else 1.0),source,finish,vec.normalized())
 		if not profile.get("blood",true):sparks(finish,Color("#ffca78") if critical else Color("#b5e5a2"))
 		if not ally and is_instance_valid(touch):
 			touch.show_hit(camera.unproject_position(finish),e.dead,critical)
@@ -1532,7 +1541,7 @@ func damage_enemy(e: Dictionary, damage: float, source: int=-1,impact: Vector3=V
 		if e.state=="windup" and damage>=40 and not e.elite:
 			enemy_recover(e,.40)
 	if is_instance_valid(e.tag):
-		e.tag.visible=true;e.tag.text="%s  %d%%"%[ENEMY_NAMES[e.kind],maxi(0,int(100*e.hp/e.max_hp))]
+		e.tag.visible=true;e.tag.text="%s  %d%%"%[enemy_title(e.kind,e.role,e.elite),maxi(0,int(100*e.hp/e.max_hp))]
 	if e.kind==3 and (not queen_injured or charges.size()<2 or blast_timer>0):e.hp=maxf(26,e.hp)
 	if e.kind==3 and e.hp<=e.max_hp*.55 and not queen_injured:
 		queen_injured=true
@@ -1972,7 +1981,17 @@ func update_team(delta: float) -> void:
 				radio("NERIS · Transferindo munição de emergência.")
 		if not combatant:Pose.soldier(n,delta,(n.position-old_position)/maxf(delta,.001))
 
-func spawn_enemy(kind: int,position_at: Vector3,elite: bool=false) -> void:
+func enemy_title(kind: int,role: String,elite: bool) -> String:
+	return ENEMY_NAMES[kind]+(" · "+Tactics.NAMES[role] if role in Tactics.NAMES else "")+(" · ELITE" if elite else "")
+
+func queen_caption() -> String:
+	if not queen_injured:return "RAINHA / CARAPAÇA INTACTA"
+	if charges.size()<2:return "RAINHA / CARGAS %d/2"%charges.size()
+	if blast_timer>0:return "RAINHA / DETONAÇÃO"
+	return "RAINHA / VULNERÁVEL"
+
+func spawn_enemy(kind: int,position_at: Vector3,elite: bool=false,role: String="") -> void:
+	if role.is_empty():role="queen" if kind==3 else ("spitter" if kind==4 and elite else "hunter")
 	var n=M.alien(kind)
 	V.contact(n,.83 if kind!=3 else .88)
 	n.position=world.nearest_open(position_at,1.45 if kind==3 else .55)
@@ -1987,10 +2006,16 @@ func spawn_enemy(kind: int,position_at: Vector3,elite: bool=false) -> void:
 	tag.position=Vector3(0,(3.2 if kind==3 else 1.65)/n.scale.y,0)
 	tag.scale=Vector3(1.0/n.scale.x,1.0/n.scale.y,1.0/n.scale.z)
 	tag.billboard=BaseMaterial3D.BILLBOARD_ENABLED;tag.font_size=26;tag.pixel_size=.014;tag.outline_size=6
-	tag.modulate=Color("#f7cb8c");tag.text=ENEMY_NAMES[kind]+(" · ELITE" if elite else "")+" 100%";tag.visible=false;n.add_child(tag)
-	enemies.append({"node":n,"kind":kind,"hp":h,"max_hp":h,"cd":rng.randf_range(.6,1.4),"phase":rng.randf_range(0,TAU),"dead":false,"elite":elite,
+	tag.modulate=Tactics.COLORS.get(role,Color("#f7cb8c"));tag.text=enemy_title(kind,role,elite)+" 100%";tag.visible=false;n.add_child(tag)
+	if role in Tactics.COLORS:
+		var tone=Tactics.COLORS[role]
+		# Small anatomical markings distinguish roles at the tactical zoom.
+		for sign_x in [-1,1]:
+			var marker=M.ellipsoid(n,Vector3(sign_x*.30,.74,-.1),Vector3(.15,.09,.22),M.mat(tone,.35,.26),8)
+			marker.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	enemies.append({"node":n,"kind":kind,"role":role,"attack_type":"charge","attack_index":0,"attack_target":-1,"hp":h,"max_hp":h,"cd":rng.randf_range(.6,1.4),"phase":rng.randf_range(0,TAU),"dead":false,"elite":elite,
 		"state":"pursue","timer":0.0,"target_id":-1,"retarget":0.0,"hit_time":0.0,"stagger":0.0,"tag":tag,
-		"warning":null,"attack_dir":Vector3(0,0,-1),"attack_origin":n.position,"attack_point":n.position,"landed":false,"ranged":kind==4 and elite,"pose_pos":n.position})
+		"warning":null,"attack_dir":Vector3(0,0,-1),"attack_origin":n.position,"attack_point":n.position,"landed":false,"ranged":role in ["spitter","corrosive"],"pose_pos":n.position})
 func spawn_group(point: Vector3,room_id: int,count: int,secondary: bool=false) -> void:
 	var angle_offset=rng.randf_range(0,TAU)
 	for i in range(count):
@@ -2000,7 +2025,7 @@ func spawn_group(point: Vector3,room_id: int,count: int,secondary: bool=false) -
 		if world.room_at(p)!=room_id:p=point+Vector3(cos(a)*4.2,0,sin(a)*4.2)
 		var kind=0 if active_stage==0 else (1 if active_stage==1 and (i%3!=0 or stage_progress<2) else (2 if active_stage==1 else 4))
 		var elite=not secondary and wave_round>1 and i%5==0
-		spawn_enemy(kind,p,elite)
+		spawn_enemy(kind,p,elite,Tactics.role_for(kind,i,wave_round,stage_progress,elite))
 
 func spawn_round() -> void:
 	reinforcement_delay=-1
@@ -2050,6 +2075,9 @@ func choose_threat(e: Dictionary) -> void:
 		var dist=e.node.position.distance_to(t.node.position)
 		if e.kind==3 and t.id>=3:continue
 		var preference=-1.5 if t.id>=3 and int(e.phase*10)%3==0 else (1.5 if t.id>=3 else 0.15)
+		if e.role=="flanker" and t.id>=3:preference-=3.2
+		if e.role=="guard" and t.id>=3:preference+=2.6
+		if not world.line_clear(e.node.position,t.node.position,.05):preference+=2.0
 		if squad_order==1 and t.id<=2:preference-=1.6
 		if dist+preference<best:best=dist+preference;selected=t.id
 	e.target_id=selected;e.retarget=1.1
@@ -2060,6 +2088,55 @@ func enemy_move(e: Dictionary,dir: Vector3,distance: float) -> void:
 	var moved=world.move_pos(n.position,n.position+dir*distance,radius)
 	if e.kind!=3 or world.room_at(moved)==world.objective_rooms[-1]:n.position=moved
 
+# Limit simultaneous attacks, not the number of enemies or waves.
+func attack_slot(e: Dictionary) -> bool:
+	if e.kind==3:return true
+	var total=0;var same_target=0
+	for other in enemies:
+		if other==e or other.dead or other.kind==3 or other.state not in ["windup","strike"]:continue
+		if other.ranged!=e.ranged:continue
+		total+=1
+		if other.attack_target==e.target_id:same_target+=1
+	return total<(2 if e.ranged else 6) and same_target<(1 if e.ranged else 2)
+
+func ground_warning(at: Vector3,radius: float,tone: Color) -> MeshInstance3D:
+	var ring=TorusMesh.new()
+	ring.inner_radius=.91;ring.outer_radius=1.0;ring.rings=32;ring.ring_segments=6
+	var warning=M.shape(scene_world,ring,at+Vector3.UP*.09,M.mat(tone,0,1.2))
+	warning.scale=Vector3(radius,1,radius);warning.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return warning
+
+func charge_warning(at: Vector3,finish: Vector3,dir: Vector3) -> Node3D:
+	var node=Node3D.new()
+	scene_world.add_child(node);node.position=at
+	var length=Combat.flat(finish-at).length()
+	var stripe=M.box(node,dir*length*.5+Vector3.UP*.07,Vector3(3.6,.025,maxf(.1,length)),M.mat(Color(1,.23,.07,.32),0,.8))
+	stripe.rotation.y=atan2(-dir.x,-dir.z)
+	stripe.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for pos in [at,finish]:
+		var marker=ground_warning(pos,1.8,Color(1,.32,.16,.82))
+		marker.reparent(node,true)
+	return node
+
+func sector_warning(at: Vector3,dir: Vector3,radius: float) -> Node3D:
+	var mesh=ImmediateMesh.new()
+	var material=StandardMaterial3D.new()
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color=Color(1,.20,.07,.28)
+	material.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,material)
+	for i in range(20):
+		var a=lerpf(-PI/3,PI/3,float(i)/20)
+		var b=lerpf(-PI/3,PI/3,float(i+1)/20)
+		mesh.surface_add_vertex(Vector3.ZERO)
+		mesh.surface_add_vertex(dir.rotated(Vector3.UP,a)*radius)
+		mesh.surface_add_vertex(dir.rotated(Vector3.UP,b)*radius)
+	mesh.surface_end()
+	var node=M.shape(scene_world,mesh,at+Vector3.UP*.065,material)
+	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
 func start_enemy_attack(e: Dictionary,focus: Vector3) -> void:
 	var n: Node3D=e.node
 	var dir=Combat.flat(focus-n.position).normalized()
@@ -2069,18 +2146,32 @@ func start_enemy_attack(e: Dictionary,focus: Vector3) -> void:
 	var reach=[2.8,1.65,3.9,5.8,1.9][kind]
 	e.attack_point=world.nearest_open(n.position+dir*minf(reach,Combat.flat(focus-n.position).length()),.1)
 	e.timer=[.36,.48,.76,1.02,.45][kind]
-	if e.ranged:e.timer=.8;e.attack_point=focus
-	e.state="windup";e.landed=false
+	if e.ranged:e.timer=1.05 if e.role=="corrosive" else .8;e.attack_point=focus
+	if kind==3:
+		e.attack_type=Tactics.queen_attack(e.attack_index);e.attack_index+=1
+		if e.attack_type=="charge":
+			var reach_limit=world.shot_limit(n.position,dir,minf(5.8,Combat.flat(focus-n.position).length()))
+			e.attack_point=n.position+dir*maxf(0,reach_limit-.13)
+		elif e.attack_type=="sweep":e.timer=1.18;e.attack_point=n.position
+		elif e.attack_type=="stomp":e.timer=1.40
+		if queen_injured and charges.size()==2 and blast_timer<=0:e.timer*=.84
+	e.state="windup";e.landed=false;e.attack_target=e.target_id
 	n.rotation.y=atan2(-dir.x,-dir.z)
-	# Ground warning placed at the locked attack destination, not the moving target.
-	var ring=TorusMesh.new()
-	ring.inner_radius=.91;ring.outer_radius=1.0;ring.rings=24;ring.ring_segments=6
+	# Each telegraph matches its locked attack; turning away can evade it.
 	var radius=2.65 if kind==3 else (1.35 if kind==2 else .92)
-	if e.ranged:radius=1.15
-	var warning=M.shape(scene_world,ring,e.attack_point+Vector3.UP*.09,M.mat(Color(1,.32,.16,.82),0,1.2))
-	warning.scale=Vector3(radius,1,radius);warning.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	e.warning=warning
-	if kind==3:radio("BREK · Investida da rainha! Saiam da área marcada!",true)
+	var tone=Color(1,.32,.16,.82)
+	if e.ranged:radius=1.15;tone=Color("#b7e974")
+	if e.role=="corrosive":radius=2.25
+	if kind==3 and e.attack_type=="sweep":
+		e.warning=sector_warning(e.attack_origin,dir,6.5)
+	elif kind==3 and e.attack_type=="stomp":
+		e.warning=ground_warning(e.attack_point,4.0,tone)
+	elif kind==3:
+		e.warning=charge_warning(e.attack_origin,e.attack_point,dir)
+	else:e.warning=ground_warning(e.attack_point,radius,tone)
+	if kind==3:
+		var callout={"charge":"Investida! Saiam da trajetória!","sweep":"Mandíbulas! Afastem-se da frente!","stomp":"Impacto! Saiam do círculo!"}
+		radio("BREK · "+callout[e.attack_type],true)
 	play_spatial("queen" if kind==3 else "creature",n.position,-18.0 if kind==3 else -25.0)
 
 func enemy_hit_near(e: Dictionary,at: Vector3,radius: float) -> bool:
@@ -2100,32 +2191,89 @@ func enemy_hit_near(e: Dictionary,at: Vector3,radius: float) -> bool:
 	else:hurt_ally(ally_record(victim),damage,n.position)
 	return true
 
+# Area attacks resolve against the original marker, once, with cover respected.
+func queen_area_attack(e: Dictionary) -> void:
+	var targets=[{"id":-1,"node":actor}]
+	for t in team:
+		if not t.down and not t.injured:targets.append(t)
+	for t in targets:
+		var pos:Vector3=t.node.position
+		var hit=false
+		if e.attack_type=="charge":
+			var along=clampf(Combat.flat(pos-e.attack_origin).dot(e.attack_dir),0,Combat.flat(e.attack_point-e.attack_origin).length())
+			hit=Combat.flat(pos-(e.attack_origin+e.attack_dir*along)).length()<=1.8
+		elif e.attack_type=="sweep":hit=Tactics.in_sector(e.attack_origin,e.attack_dir,pos,6.5,.5)
+		else:hit=Combat.flat(pos-e.attack_point).length()<=4.0
+		if not hit or not world.line_clear(e.attack_origin,pos,.08):continue
+		var damage=28.0 if e.attack_type=="sweep" else (33.0 if e.attack_type=="charge" else 38.0)
+		if t.id<0:hurt(damage,e.attack_origin)
+		else:hurt_ally(t,damage,e.attack_origin)
+	if e.attack_type=="stomp":
+		battle_fx.puff(e.attack_point,Vector3.UP*.3,1.2,Color(.65,.34,.22,.6),2.4)
+		play_spatial("blast",e.attack_point,-20.0)
+
+func spawn_acid(at: Vector3) -> void:
+	at.y=0
+	if not world.is_open(at,.1):return
+	if acid_pools.size()>=8:
+		acid_pools[0].node.queue_free();acid_pools.pop_front()
+	var node=ground_warning(at,2.25,Color(.63,.95,.18,.8))
+	var disk=CylinderMesh.new()
+	disk.top_radius=2.19;disk.bottom_radius=2.19;disk.height=.025;disk.radial_segments=24
+	var puddle=M.shape(node,disk,Vector3(0,-.05,0),M.mat(Color(.32,.57,.07,.40),.1,.35))
+	puddle.scale=Vector3(1.0/2.25,1,1.0/2.25)
+	puddle.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	acid_pools.append({"node":node,"at":at,"life":5.0,"tick":.65})
+
+func update_acid(delta: float) -> void:
+	# One hit per victim per tick even across overlapping pools.
+	var hit_ids=[]
+	for i in range(acid_pools.size()-1,-1,-1):
+		var p=acid_pools[i]
+		p.life-=delta;p.tick-=delta
+		if p.life<=0:
+			p.node.queue_free();acid_pools.remove_at(i);continue
+		if p.tick>0:continue
+		p.tick=.65
+		if -1 not in hit_ids and Combat.flat(actor.position-p.at).length()<2.25 and world.line_clear(p.at,actor.position,.08):
+			hurt(7.0,p.at);hit_ids.append(-1)
+		for t in team:
+			if t.down or t.injured or t.id in hit_ids:continue
+			if Combat.flat(t.node.position-p.at).length()<2.25 and world.line_clear(p.at,t.node.position,.08):
+				hurt_ally(t,7.0,p.at);hit_ids.append(t.id)
+
 func launch_projectile(e: Dictionary) -> void:
 	var n: Node3D=e.node
 	var dir=Combat.flat(e.attack_point-n.position).normalized()
+	if dir.length_squared()<.01:dir=e.attack_dir
 	var origin=n.position+Vector3.UP*.65+dir*.65
 	var orb=M.ellipsoid(scene_world,origin,Vector3(.22,.20,.22),M.mat(Color("#b7e974"),0,1.6),10)
-	projectiles.append({"node":orb,"dir":dir,"life":2.2,"damage":14.0})
+	projectiles.append({"node":orb,"dir":dir,"life":2.2,"damage":14.0,"corrosive":e.role=="corrosive","remaining":maxf(.1,Combat.flat(e.attack_point-origin).dot(dir)) if e.role=="corrosive" else 23.1})
 	play_spatial("acid",origin,-23.0)
 
 func update_projectiles(delta: float) -> void:
+	update_acid(delta)
 	for i in range(projectiles.size()-1,-1,-1):
 		var p=projectiles[i]
-		p.life-=delta
 		var node:Node3D=p.node
 		var old:Vector3=node.position
-		var step=10.5*delta
+		var step=minf(10.5*minf(delta,maxf(0,p.life)),p.remaining)
+		p.life-=delta
 		var limit=world.shot_limit(old,p.dir,step)
-		node.position=old+p.dir*limit
-		var end=limit<step-.01 or p.life<=0
-		if not end:
-			if Combat.flat(actor.position-node.position).length()<.7 and world.line_clear(old,actor.position,.03):
-				hurt(p.damage,old);end=true
-			else:
-				for t in team:
-					if not t.down and not t.injured and Combat.flat(t.node.position-node.position).length()<.65 and world.line_clear(old,t.node.position,.03):
-						hurt_ally(t,p.damage,old);end=true;break
-		if end:
+		var hit=Combat.ellipse_entry(old,p.dir,actor.position,0,Vector2(.70,.70))
+		var victim=-1 if hit<=limit and world.line_clear(old,actor.position,.03) else -2
+		var best=hit if victim==-1 else limit
+		for t in team:
+			if t.down or t.injured:continue
+			var entry=Combat.ellipse_entry(old,p.dir,t.node.position,0,Vector2(.65,.65))
+			if entry<best and world.line_clear(old,t.node.position,.03):best=entry;victim=t.id
+		node.position=old+p.dir*best
+		p.remaining-=best
+		if victim!=-2:
+			if victim<0:hurt(p.damage,old)
+			else:hurt_ally(ally_record(victim),p.damage,old)
+		if victim!=-2 or limit<step-.01 or p.life<=0 or p.remaining<=.001:
+			if p.get("corrosive",false):spawn_acid(node.position-p.dir*.12)
 			sparks(node.position,Color("#b6df78"));battle_fx.puff(node.position,Vector3.UP*.45,.36,Color(.45,.64,.24,.45),.9)
 			play_spatial("acid",node.position,-24.0);node.queue_free();projectiles.remove_at(i)
 
@@ -2160,6 +2308,12 @@ func update_enemies(delta: float) -> void:
 					e.state="strike";e.timer=[.29,.16,.42,.36,.22][kind]
 			continue
 		if e.state=="strike":
+			if kind==3:
+				if not e.landed:queen_area_attack(e);e.landed=true
+				if e.attack_type=="charge":
+					enemy_move(e,e.attack_dir,minf(9.0*delta,Combat.flat(e.attack_point-n.position).length()))
+				if e.timer<=0:enemy_recover(e,1.05 if queen_injured and charges.size()==2 else 1.45)
+				continue
 			var dir:Vector3=e.attack_dir
 			var speed=[8.8,5.4,8.2,4.7,7.0][kind]
 			enemy_move(e,dir,speed*delta)
@@ -2174,18 +2328,23 @@ func update_enemies(delta: float) -> void:
 		if e.stagger>0:continue
 		var activation=[3.0,1.75,4.3,5.6,2.0][kind]
 		if e.ranged:activation=10.0
-		if dist<activation and e.cd<=0 and world.line_clear(n.position,focus,.06):
+		if dist<activation and e.cd<=0 and attack_slot(e) and world.line_clear(n.position,focus,.06):
 			start_enemy_attack(e,focus);continue
 		var desired=focus
 		# Parasites and crawlers approach from off-axis; adults hunt more directly.
-		if (kind==0 or kind==4) and dist>2.6 and dist<9 and world.line_clear(n.position,focus,.12):
+		if (kind==0 or kind==4 or e.role=="flanker") and dist>2.6 and dist<12 and world.line_clear(n.position,focus,.12):
 			var direct=Combat.flat(focus-n.position).normalized()
-			desired=focus+direct.cross(Vector3.UP)*(1.4 if int(e.phase*10)%2==0 else -1.4)
+			var flank=3.2 if e.role=="flanker" else 1.4
+			desired=focus+direct.cross(Vector3.UP)*(flank if int(e.phase*10)%2==0 else -flank)
 		var waypoint=world.navigate(n.position,desired,.55 if kind!=3 else 1.45)
 		var diff=Combat.flat(waypoint-n.position)
 		var dir=diff.normalized()
 		var speed=[4.15,3.6,2.85,2.1,4.0][kind]*(1.1 if e.elite else 1.0)
-		if e.ranged and dist<8.0 and world.line_clear(n.position,focus,.06):continue
+		if e.role=="flanker":speed*=1.14
+		if e.ranged and dist<8.0 and world.line_clear(n.position,focus,.06):
+			if dist<4.5:enemy_move(e,Combat.flat(n.position-focus).normalized(),speed*.65*delta)
+			n.rotation.y=atan2(n.position.x-focus.x,n.position.z-focus.z)
+			continue
 		if kind!=3:
 			var separation=Vector3.ZERO
 			for other in enemies:

@@ -1,5 +1,5 @@
 # ERYNDOR — Primeiro Contato
-**Versão 1.1.1 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 1.2.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
 Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate tático com mira independente nos dois analógicos do celular e no mouse do PC. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final ou vozes; animações procedurais articuladas).
 
@@ -25,6 +25,12 @@ Cada push na branch main testa o jogo, gera APK e Windows, exporta o conteúdo P
 O APK 0.2.0, que já consultava as releases públicas via API, recebe 0.3.0 pelo mecanismo anterior. O conteúdo 0.3.0 também verifica o novo manifesto em segundo plano quando executado por um launcher anterior; a atualização é aplicada na próxima abertura do app. O APK 0.1.0 anterior à publicação do repositório ainda exige seu token de leitura opcional para obter o primeiro patch; o bootstrap original não pode ser modificado sem instalar outro APK. Nunca compartilhe token no chat nem o inclua no código.
 
 O launcher integrado permanece estável; atualizações de motor ou ABI exigem um instalador novo. Os testes automatizados verificam o cache legado, recusa de hash/tamanho/ABI incorretos, recuperação de pack corrompido, instalação real de um PCK e preservação do perfil. Depois de publicar, o CI consulta o manifesto e baixa o pack público sem credenciais.
+
+### 1.2.0 · Comportamento hostil
+- Flanqueadores cercam e procuram os especialistas da equipe; guardiões Skarv têm blindagem frontal e pontos vulneráveis nas costas; organismos da nave atacam à distância e mantêm espaço. Variantes marcadas por detalhes anatômicos e rótulos táticos. Ataques em turnos limitam a pressão simultânea sem remover ondas ou inimigos.
+- Rainha alterna investida, varredura frontal e impacto circular. Telégrafos fixos e avisos no rádio permitem desviar; cobertura bloqueia dano. O painel mostra carapaça, cargas, detonação e vulnerabilidade, preservando o ferimento de Neris e a sequência narrativa.
+- Organismos corrosivos deixam poças temporárias de ácido; colisão contínua dos projéteis, dano periódico limitado e limpeza na troca de mapas. Máximo de oito poças. Sem mudança de controle, saves, cronologia ou contagem de inimigos.
+- Testes de integração para funções, blindagem, ataques coordenados, fases da rainha, projéteis e perigos ambientais.
 
 ### 1.1.1 / 1.1.0 · Interface de comando
 - Menu cinematográfico com artes originais de Saeryn, logotipo vetorial exclusivo, estado da campanha, indicador de progresso e atalhos organizados para arsenal, capítulos, arquivo e ajustes. Capítulos em cartões ilustrados com bloqueio por progresso.
