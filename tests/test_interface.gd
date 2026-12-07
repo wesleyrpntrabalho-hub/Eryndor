@@ -78,7 +78,7 @@ func run() -> void:
 		expect(g.hp_caption.text.contains("21%") and g.armor_caption.text.contains("7/") and g.ammo_label.text.contains("01"),"instrument values")
 		expect(g.hp_bar.tone==UI.DANGER and g.ammo_label.modulate==UI.DANGER,"critical visual status")
 		expect(g.field_button.active_glow and g.field_button.cooldown_ratio>0 and g.boost_button.disabled,"skill status")
-		expect(g.hud_buttons.size()==9,"no added control hitboxes")
+		expect(g.hud_buttons.size()==10,"only one new team button in upper rail")
 		expect(g.action_buttons[0].display_lines()[1]=="" and g.action_buttons[1].display_lines()[1]=="","no repeated one-line key label")
 		expect(g.grenade_button.display_lines()[1]==str(g.grenade_stock),"grenade count separate from title")
 		expect(g.field_button.display_lines()[1]=="2s","active field timer separate from title")

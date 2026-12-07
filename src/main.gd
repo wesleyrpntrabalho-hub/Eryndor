@@ -6,7 +6,8 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "1.2.0"
+const VERSION = "1.3.0"
+const Squad = preload("res://src/squad_tactics.gd")
 const Tactics = preload("res://src/enemy_tactics.gd")
 const UI = preload("res://src/interface.gd")
 const BattleFX = preload("res://src/combat_fx.gd")
@@ -61,6 +62,9 @@ var squad_order=0
 var hold_position=Vector3.ZERO
 var squad_label: Label
 var order_button: Button
+var team_button: Button
+var command_panel: Control
+var squad_events: Array[String]=[]
 var assist_button: Button
 var combat_radio_cd=0.0
 var projectiles: Array=[]
@@ -237,6 +241,7 @@ func reset_ui() -> void:
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	touch = null
 	pause_panel = null
+	command_panel = null
 func reset_world() -> void:
 	if is_instance_valid(battle_audio):battle_audio.set_scene(-1,bool(profile.get("sound",true)))
 	battle_fx=null
@@ -252,6 +257,7 @@ func reset_world() -> void:
 	grenades.clear()
 	dialogue_queue.clear();dialogue_line="";dialogue_left=0.0;dialogue_total=0.0;dialogue_hold=0.0;dialogue_last_hint=""
 	team.clear()
+	squad_events.clear()
 	charge_nodes.clear()
 	world = null
 	actor = null
@@ -848,12 +854,17 @@ func init_hud() -> void:
 	line.add_theme_constant_override("separation",3)
 	squad_label=text_label(line,"",12,UI.TEXT,HORIZONTAL_ALIGNMENT_CENTER)
 	var order_row=HBoxContainer.new();order_row.add_theme_constant_override("separation",7);line.add_child(order_row)
-	order_button=icon_button(order_row,"ORDEM: FORMAR","squad",cycle_squad_order,false,33)
+	order_button=icon_button(order_row,"FORMAR","squad",cycle_squad_order,false,33)
 	order_button.add_theme_font_size_override("font_size",13);order_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	assist_button=icon_button(order_row,"INTERAGIR","interact",interact_context,false,33)
 	assist_button.add_theme_font_size_override("font_size",13);assist_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	assist_button.disabled=true
-	hud_buttons.append(order_button);hud_buttons.append(assist_button)
+	team_button=icon_button(order_row,"EQUIPE","squad",show_team_command,false,33)
+	order_button.add_theme_font_size_override("font_size",12)
+	assist_button.add_theme_font_size_override("font_size",12)
+	team_button.add_theme_font_size_override("font_size",12)
+	team_button.custom_minimum_size.x=96
+	hud_buttons.append(order_button);hud_buttons.append(assist_button);hud_buttons.append(team_button)
 	# Action keys retain real Button hitboxes and identical touch ownership.
 	var bottom=panel(ui,.020,.925,.980,.987,Vector4.ZERO,.94)
 	var br=HBoxContainer.new()
@@ -952,7 +963,9 @@ func start_stage(which: int, restore: bool = false) -> void:
 		tag.modulate=Color("#a2e5e3");tag.text=CREW[id].get_slice(" ",0)
 		n.add_child(tag)
 		var stats=M.STATS[int(profile.characters[id].weapon)]
-		team.append({"node":n,"id":id,"cd":0.0,"injured":false,"hp":100.0,"down":false,"mag":int(stats.mag),"reload":0.0,"support_cd":8.0,"tag":tag})
+		var skill_ring=tactical_ring(n,Vector3.UP*.08,.91,Color("#d7b86e") if id==1 else Color("#82d6d3"))
+		skill_ring.hide()
+		team.append({"node":n,"id":id,"cd":0.0,"injured":false,"hp":100.0,"down":false,"mag":int(stats.mag),"reload":0.0,"support_cd":8.0,"tag":tag,"order":Squad.AUTO,"hold":n.position,"special_cd":0.0,"special_time":0.0,"pending":0.0,"reaction_cd":0.0,"skill_ring":skill_ring,"evade_goal":n.position,"evade_cd":0.0})
 	if restore:
 		var cp=profile.get("checkpoint",{})
 		if cp is Dictionary and int(cp.get("stage",-1))==active_stage:
@@ -986,6 +999,17 @@ func start_stage(which: int, restore: bool = false) -> void:
 			for i in team.size():
 				team[i].node.position=world.nearest_open(actor.position+Vector3((i%2*2-1)*1.3,0,1.9+i*.3))
 			hp=100;shield=max_shield;reserve=maxi(int(cp.get("reserve",reserve)),weapon.mag*3)
+			var orders=cp.get("crew_orders",{})
+			var cooldowns=cp.get("crew_cooldowns",{})
+			for t in team:
+				if orders is Dictionary:
+					var saved_order=str(orders.get(str(t.id),Squad.AUTO))
+					if saved_order in Squad.choices(t.id):t.order=saved_order
+				t.hold=t.node.position
+				if cooldowns is Dictionary:
+					var saved_cd=clampf(float(cooldowns.get(str(t.id),0)),0,float(Squad.SKILLS[t.id].cooldown))
+					if t.id<=2:t.special_cd=saved_cd
+					else:t.support_cd=maxf(t.support_cd,saved_cd)
 			grenade_stock=clampi(int(cp.get("grenades",3)),0,GRENADE_MAX)
 			field_cd=clampf(float(cp.get("field_cd",0)),0,FIELD_COOLDOWN)
 			boost_cd=clampf(float(cp.get("boost_cd",0)),0,BOOST_COOLDOWN)
@@ -1014,7 +1038,11 @@ func save_checkpoint() -> void:
 	var used: Array=[]
 	for i in world.resupplies.size():
 		if world.resupplies[i].taken:used.append(i)
-	profile.checkpoint={"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":3,"elapsed":elapsed,"kills":campaign_kills,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used,"grenades":grenade_stock,"field_cd":field_cd,"boost_cd":boost_cd,"inspected_objects":inspected_objects.duplicate(),"surveyed_rooms":surveyed_rooms.duplicate(),"dialogue_seen":dialogue_seen.duplicate()}
+	var crew_orders={};var crew_cooldowns={}
+	for t in team:
+		crew_orders[str(t.id)]=t.order
+		crew_cooldowns[str(t.id)]=t.special_cd if t.id<=2 else t.support_cd
+	profile.checkpoint={"crew_orders":crew_orders,"crew_cooldowns":crew_cooldowns,"stage":active_stage,"progress":stage_progress,"x":actor.position.x,"z":actor.position.z,"reserve":reserve,"map_rev":3,"elapsed":elapsed,"kills":campaign_kills,"visited":visited_rooms.duplicate(),"recorded":recorded_rooms.duplicate(),"cleared_optional":cleared_optional.duplicate(),"supplies":used,"grenades":grenade_stock,"field_cd":field_cd,"boost_cd":boost_cd,"inspected_objects":inspected_objects.duplicate(),"surveyed_rooms":surveyed_rooms.duplicate(),"dialogue_seen":dialogue_seen.duplicate()}
 	save_profile()
 
 func target_point() -> Vector3:
@@ -1141,7 +1169,11 @@ func update_hud() -> void:
 		var action=get_context_action()
 		assist_button.text=action.text
 		assist_button.disabled=not action.enabled
-		order_button.text="ORDEM: "+ORDERS[squad_order]
+		order_button.text=ORDERS[squad_order]
+		var ready=0
+		for t in team:
+			if not t.down and not t.injured and ally_skill_cd(t)<=0 and t.pending<=0:ready+=1
+		team_button.text="EQUIPE"+(" · %d"%ready if ready>0 else "")
 	if is_instance_valid(grenade_button):
 		grenade_button.text="GRANADA\n%d"%grenade_stock
 		grenade_button.disabled=grenade_stock<=0 or grenade_cd>0 or reload_time>0
@@ -1207,6 +1239,10 @@ func clear_play_touches() -> void:
 	mouse_fire=false
 
 func _input(event: InputEvent) -> void:
+	if mode=="command":
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE,KEY_TAB]:
+			close_team_command();get_viewport().set_input_as_handled()
+		return
 	if mode!="play" or not is_instance_valid(touch):return
 	# The gameplay HUD has native multi-touch handling; ignore emulated mouse
 	# events to avoid a second press/action from the same finger.
@@ -1265,6 +1301,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode==KEY_ESCAPE:pause_game()
 		if event.keycode==KEY_M:show_map()
 		if event.keycode==KEY_Q:cycle_squad_order()
+		if event.keycode==KEY_TAB:show_team_command()
 		if event.keycode==KEY_E:interact_context()
 		if event.keycode==KEY_G:throw_grenade()
 		if event.keycode==KEY_C:activate_field()
@@ -1806,6 +1843,166 @@ func interact_context() -> void:
 	Pose.trigger(actor,"order",.58);play_sound("confirm")
 	radio(message,true);save_checkpoint();update_hud()
 
+func ally_skill_cd(t: Dictionary) -> float:
+	return float(t.special_cd if t.id<=2 else t.support_cd)
+
+func crew_feedback(t: Dictionary,message: String,urgent: bool=false) -> void:
+	var line=CREW[t.id].get_slice(" ",0).to_upper()+" · "+message
+	squad_events.append(line)
+	if squad_events.size()>5:squad_events.pop_front()
+	radio(line,urgent)
+
+func set_ally_order(id: int,order: String) -> bool:
+	if mode not in ["play","command"]:return false
+	var t=ally_record(id)
+	if t.is_empty() or t.down or t.injured or order not in Squad.choices(id):return false
+	t.order=order;t.hold=t.node.position
+	var replies={
+		Squad.AUTO:"Entendido. Seguindo a ordem geral.",
+		Squad.FOLLOW:"Vou acompanhar você, Darian.",
+		Squad.HOLD:"Posição marcada. Estou mantendo o setor.",
+		Squad.FOCUS:"Alvo de Darian é a prioridade.",
+		Squad.GUARD:"Deixa os especialistas comigo.",
+		Squad.SUPPORT:"Ficarei próximo para prestar apoio."
+	}
+	crew_feedback(t,replies[order],true)
+	save_checkpoint()
+	return true
+
+func request_ally_skill(id: int) -> bool:
+	if mode not in ["play","command"]:return false
+	var t=ally_record(id)
+	if t.is_empty() or t.down or t.injured or ally_skill_cd(t)>0 or t.pending>0 or t.special_time>0:return false
+	t.pending=12.0
+	crew_feedback(t,"Solicitação recebida. Preparando "+str(Squad.SKILLS[id].title).to_lower()+".",true)
+	return true
+
+func close_team_command() -> void:
+	if mode!="command":return
+	if is_instance_valid(command_panel):
+		ui.remove_child(command_panel);command_panel.queue_free()
+	command_panel=null;mode="play";update_hud()
+
+func show_team_command() -> void:
+	if mode!="play":return
+	clear_play_touches();mode="command"
+	build_team_command()
+
+func build_team_command(scroll_y: int=0) -> void:
+	if mode!="command":return
+	if is_instance_valid(command_panel):
+		ui.remove_child(command_panel);command_panel.queue_free()
+	command_panel=panel(ui,.035,.045,.965,.955,Vector4.ZERO,.98)
+	command_panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	var v=layout(command_panel,0,0,1,1,Vector4(15,13,-15,-13))
+	v.add_theme_constant_override("separation",7)
+	section_tag(v,"COMANDO  //  CANAL TÁTICO")
+	text_label(v,"EQUIPE DE CAMPO",27,UI.TEXT)
+	text_label(v,"Operação suspensa · ordens individuais prevalecem sobre a geral.",13,UI.MUTED)
+	var group=HBoxContainer.new();group.add_theme_constant_override("separation",5);v.add_child(group)
+	for i in range(ORDERS.size()):
+		var b=button(group,ORDERS[i],func():
+			squad_order=i
+			if i==1:hold_position=actor.position
+			radio("DARIAN · Ordem geral: "+ORDERS[i].to_lower()+".",true)
+			build_team_command()
+		,squad_order==i,37)
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.add_theme_font_size_override("font_size",12)
+	var scroll=ScrollContainer.new();scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;v.add_child(scroll)
+	var list=VBoxContainer.new();list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation",11);scroll.add_child(list)
+	for t in team:
+		var id=int(t.id);var unavailable=t.down or t.injured
+		var card=PanelContainer.new();card.add_theme_stylebox_override("panel",style(Color("#172933"),Color("#38555b"),1,5));list.add_child(card)
+		var lines=VBoxContainer.new();lines.add_theme_constant_override("separation",5);card.add_child(lines)
+		var name_row=HBoxContainer.new();lines.add_child(name_row)
+		var photo=TextureRect.new()
+		photo.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;photo.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED;photo.custom_minimum_size=Vector2(48,48);photo.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		# Use the established role glyph rather than claiming group artwork is an individual portrait.
+		photo.texture=UI.icon("squad" if id<=2 else ("health" if id==4 else "shield"),UI.CYAN)
+		photo.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		name_row.add_child(photo)
+		var info=VBoxContainer.new();info.size_flags_horizontal=Control.SIZE_EXPAND_FILL;name_row.add_child(info)
+		text_label(info,CREW[id].to_upper(),18,UI.TEXT)
+		text_label(info,ROLES[id]+"  •  "+("FERIDA" if t.injured else ("ABATIDO" if t.down else "%d%% VIDA"%int(t.hp))),12,UI.DANGER if unavailable else UI.MUTED)
+		var gauge=bar(lines,UI.DANGER if unavailable else Color("#8cdbb4"),100,5);gauge.value=t.hp
+		if unavailable:
+			text_label(lines,"Ferimento da história: evacuação necessária." if t.injured else "Aproxime-se e use INTERAGIR para socorrer.",13,UI.AMBER)
+			continue
+		var selector=HBoxContainer.new();selector.add_theme_constant_override("separation",5);lines.add_child(selector)
+		text_label(selector,"ORDEM",12,UI.MUTED)
+		var options=OptionButton.new();options.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		options.custom_minimum_size.y=35;options.add_theme_font_size_override("font_size",13)
+		var choices=Squad.choices(id)
+		for order in choices:options.add_item(Squad.ORDERS[order])
+		options.select(choices.find(t.order));selector.add_child(options)
+		options.item_selected.connect(func(index):
+			var y=scroll.scroll_vertical
+			set_ally_order(id,choices[index]);build_team_command.call_deferred(y)
+		)
+		var skill=Squad.SKILLS[id]
+		text_label(lines,skill.title,14,UI.CYAN)
+		text_label(lines,skill.desc,12,UI.MUTED)
+		var cd=ally_skill_cd(t)
+		var label="SOLICITAR HABILIDADE"
+		if t.pending>0:label="SOLICITADA"
+		elif t.special_time>0:label="ATIVA · %ds"%ceili(t.special_time)
+		elif cd>0:label="RECARGA · %ds"%ceili(cd)
+		var ability=button(lines,label,func():
+			var y=scroll.scroll_vertical
+			request_ally_skill(id);build_team_command.call_deferred(y)
+		,cd<=0 and t.pending<=0,35)
+		ability.add_theme_font_size_override("font_size",13)
+		ability.disabled=cd>0 or t.pending>0 or t.special_time>0
+	if not squad_events.is_empty():
+		section_tag(list,"ÚLTIMAS COMUNICAÇÕES",UI.AMBER)
+		for event in squad_events:text_label(list,event,12,UI.MUTED)
+	button(v,"VOLTAR À MISSÃO",close_team_command,true,45)
+	scroll.set_deferred("scroll_vertical",scroll_y)
+
+# Only living, nearby Galen grants a bounded defensive bonus.
+func covered_by_galen(at: Vector3) -> bool:
+	var galen=ally_record(2)
+	return not galen.is_empty() and not galen.injured and not galen.down and galen.special_time>0 and galen.node.position.distance_to(at)<=5.0 and world.line_clear(galen.node.position,at,.08)
+
+func support_target(t: Dictionary) -> Dictionary:
+	var best: Dictionary={};var score=-1.0
+	for other in team:
+		if other==t or other.injured:continue
+		if other.node.position.distance_to(t.node.position)>5.5 or not world.line_clear(t.node.position,other.node.position,.12):continue
+		var priority=1000.0 if other.down else 100.0-float(other.hp)
+		if (other.down or other.hp<80) and priority>score:score=priority;best=other
+	return best
+
+func execute_requested_skill(t: Dictionary) -> bool:
+	if t.down or t.injured or t.pending<=0 or ally_skill_cd(t)>0:return false
+	var id=int(t.id);var n: Node3D=t.node
+	if id<=2:
+		t.special_time=5.0 if id==1 else 6.0
+		t.special_cd=float(Squad.SKILLS[id].cooldown)
+	elif id==3:
+		if n.position.distance_to(actor.position)>5.5 or not world.line_clear(n.position,actor.position,.12):return false
+		if shield<max_shield-5:shield=minf(max_shield,shield+20)
+		elif reserve<int(weapon.mag*3):reserve=mini(int(weapon.reserve*2),reserve+int(weapon.mag))
+		else:return false
+		t.support_cd=32.0
+	elif id==4:
+		var target=support_target(t)
+		if not target.is_empty() and target.down:
+			target.down=false;target.hp=30.0;target.support_cd=maxf(float(target.support_cd),15.0)
+			crew_feedback(t,"Estabilizei "+CREW[target.id].get_slice(" ",0)+".",true)
+		elif hp<87 and n.position.distance_to(actor.position)<5.5 and world.line_clear(n.position,actor.position,.12):
+			hp=minf(100,hp+14)
+		elif not target.is_empty():target.hp=minf(100,float(target.hp)+18)
+		else:return false
+		t.support_cd=28.0;refresh_squad_health()
+	t.pending=0.0
+	Pose.trigger(n,"support" if id>=3 else "order",.65)
+	crew_feedback(t,str(Squad.SKILLS[id].title)+" em execução.",true)
+	save_checkpoint()
+	return true
+
 func refresh_squad_health() -> void:
 	var sum=0.0
 	for t in team:sum+=float(t.hp)
@@ -1826,15 +2023,17 @@ func ally_record(id: int) -> Dictionary:
 
 func hurt_ally(t: Dictionary,damage: float,from: Vector3=Vector3.INF) -> void:
 	if t.is_empty() or t.injured or t.down:return
+	if covered_by_galen(t.node.position):damage*=.80
 	t.hp=maxf(0,float(t.hp)-damage*(.72 if t.id<=2 else .83))
 	Pose.hit(t.node)
 	var direction=t.node.position-from if from.is_finite() else Vector3.FORWARD.rotated(Vector3.UP,t.node.rotation.y)
 	if is_instance_valid(battle_fx):battle_fx.fluid(t.node.position+Vector3.UP*.87,direction,BattleFX.HUMAN_BLOOD,damage,t.node.position,t.hp<=0)
 	play_spatial("hit",t.node.position,-18.0)
 	if t.hp<=0:
-		t.down=true
-		radio("%s: sem mobilidade! Darian, preciso de ajuda!"%CREW[t.id].get_slice(" ",0),true)
-	elif t.hp<30:radio("%s: integridade crítica!"%CREW[t.id].get_slice(" ",0))
+		t.down=true;t.pending=0.0;t.special_time=0.0
+		crew_feedback(t,"Sem mobilidade! Darian, preciso de ajuda!",true)
+	elif t.hp<30 and t.reaction_cd<=0:
+		t.reaction_cd=12.0;crew_feedback(t,"Integridade crítica. Preciso de cobertura.")
 	refresh_squad_health()
 
 func nearby_downed() -> Dictionary:
@@ -1853,7 +2052,7 @@ func assist_teammate() -> void:
 	t.down=false;t.hp=35.0;t.support_cd=15.0
 	Pose.trigger(actor,"rescue",.65)
 	refresh_squad_health()
-	radio("DARIAN · "+CREW[t.id].get_slice(" ",0)+", de volta à formação!",true)
+	crew_feedback(t,"Obrigado, Darian. Estou de volta à formação.",true)
 
 func cycle_squad_order() -> void:
 	if mode!="play":return
@@ -1861,14 +2060,14 @@ func cycle_squad_order() -> void:
 	Pose.trigger(actor,"order",.58)
 	if squad_order==1:hold_position=actor.position
 	radio(["BREK · Reagrupando em formação.","BREK · Setor marcado. Protejam os pesquisadores.","GALEN / BREK · Concentrem fogo no alvo de Darian."][squad_order],true)
-	if is_instance_valid(order_button):order_button.text="ORDEM: "+ORDERS[squad_order]
+	if is_instance_valid(order_button):order_button.text=ORDERS[squad_order]
 
 func combat_ally_target(t: Dictionary,reach: float) -> Dictionary:
 	var n: Node3D=t.node
 	var best: float=INF
 	var selected: Dictionary={}
 	var focus=aim_target
-	if squad_order==2 and not focus.is_empty() and not focus.dead and n.position.distance_to(focus.node.position)<reach and world.line_clear(n.position,focus.node.position,.08):
+	if Squad.effective(t.order,squad_order)==Squad.FOCUS and not focus.is_empty() and not focus.dead and n.position.distance_to(focus.node.position)<reach and world.line_clear(n.position,focus.node.position,.08):
 		return focus
 	for e in enemies:
 		if e.dead:continue
@@ -1879,7 +2078,7 @@ func combat_ally_target(t: Dictionary,reach: float) -> Dictionary:
 		# Combatants intercept creatures approaching unarmed teammates.
 		for ally in team:
 			if ally.id>=3 and not ally.down and not ally.injured:
-				if e.node.position.distance_to(ally.node.position)<3.7:score-=3.0 if squad_order!=1 else 5.0
+				if e.node.position.distance_to(ally.node.position)<3.7:score-=6.0 if Squad.effective(t.order,squad_order)==Squad.GUARD else (3.0 if squad_order!=1 else 5.0)
 		if e.state=="windup":score-=1.3
 		if score<best:best=score;selected=e
 	return selected
@@ -1887,33 +2086,59 @@ func combat_ally_target(t: Dictionary,reach: float) -> Dictionary:
 func update_team(delta: float) -> void:
 	if squad_order==1 and actor.position.distance_to(hold_position)>13.0:
 		squad_order=0;radio("BREK · Distância excessiva. Voltando à formação.",true)
-	var anchor=hold_position if squad_order==1 else actor.position
 	var forward=formation_heading
 	var right=forward.cross(Vector3.UP).normalized()
 	for i in team.size():
 		var t=team[i]
 		var n: Node3D=t.node
 		if t.injured or t.down:
+			t.skill_ring.hide();t.pending=0.0;t.special_time=0.0
 			t.tag.text=CREW[t.id].get_slice(" ",0)+(" · FERIDA" if t.injured else " · SOCORRO")
 			t.tag.modulate=Color("#f7a17e");t.tag.position.y=.64
 			Pose.soldier(n,delta,Vector3.ZERO,false,-1.0,true)
 			# Preserve rescue: a downed soldier stays until helped or sector secured.
 			continue
 		var combatant=t.id<=2
+		t.special_cd=maxf(0,float(t.special_cd)-delta)
+		t.special_time=maxf(0,float(t.special_time)-delta)
+		t.reaction_cd=maxf(0,float(t.reaction_cd)-delta)
+		t.evade_cd=maxf(0,float(t.evade_cd)-delta)
+		if t.order==Squad.HOLD and t.hold.distance_to(actor.position)>13.0:
+			t.order=Squad.FOLLOW;crew_feedback(t,"Limite de escolta alcançado. Voltando à formação.")
+		var own_order=Squad.effective(t.order,squad_order)
+		var anchor=(t.hold if t.order==Squad.HOLD else hold_position) if own_order==Squad.HOLD else actor.position
 		t.tag.position.y=2.28
 		t.tag.modulate=Color("#9ddbd4") if combatant else Color("#d6c6a0")
 		t.tag.text=CREW[t.id].get_slice(" ",0)+(" · REC" if t.reload>0 else (" · %d%%"%int(t.hp) if t.hp<60 else ""))
 		var side=-1.0 if t.id==1 or t.id==3 else 1.0
 		var desired=anchor+right*side*(2.1 if combatant else 1.45)+forward*(.9 if combatant else -3.1)
+		if t.order==Squad.HOLD:desired=t.hold
+		elif own_order==Squad.SUPPORT:desired=actor.position-forward*1.4+right*side*.9
+		elif own_order==Squad.GUARD:
+			var nearest: Dictionary={};var gap=INF
+			for other in team:
+				if other.id<3 or other.down or other.injured:continue
+				var dist=actor.position.distance_to(other.node.position)
+				if dist<gap:gap=dist;nearest=other
+			if not nearest.is_empty():desired=nearest.node.position+forward*1.2+right*side*.8
+		if t.pending>0 and t.id>=3:
+			# A requested medical/engineering procedure moves the technician
+			# toward the patient; never teleports or crosses a blocked route.
+			var patient=actor.position
+			if t.id==4:
+				for other in team:
+					if other.down and not other.injured:patient=other.node.position;break
+			if patient.distance_to(actor.position)<13.0:desired=patient+right*side*.8;anchor=patient
 		var focus_enemy: Dictionary={}
 		var ally_weapon=M.STATS[int(profile.characters[t.id].weapon)]
 		if combatant and not enemies.is_empty():
 			focus_enemy=combat_ally_target(t,minf(16.0,float(ally_weapon.range)))
-			if squad_order==2 and not focus_enemy.is_empty():
+			if own_order==Squad.FOCUS and not focus_enemy.is_empty():
 				var to_enemy=Combat.flat(focus_enemy.node.position-actor.position)
 				desired=actor.position+right*side*1.8+to_enemy.limit_length(2.7)
 		if not world.line_clear(anchor,desired,.35):desired=anchor+right*side*.55
 		desired=world.nearest_open(desired,.35)
+		desired=evade_hazard(t,desired)
 		var dst=world.navigate(n.position,desired,.35)
 		var diff=Combat.flat(dst-n.position)
 		var speed=6.8 if diff.length()>4.0 else 5.3
@@ -1931,6 +2156,13 @@ func update_team(delta: float) -> void:
 			n.rotation.y=atan2(-v.x,-v.z)
 		t.cd=maxf(0,float(t.cd)-delta)
 		t.support_cd=maxf(0,float(t.support_cd)-delta)
+		if t.pending>0:
+			if not execute_requested_skill(t):
+				t.pending=maxf(0,float(t.pending)-delta)
+				if t.pending<=0:crew_feedback(t,"Não consegui executar a solicitação. Aproxime-se ou tente novamente.")
+		t.skill_ring.visible=t.special_time>0
+		if t.special_time>0:t.tag.text=CREW[t.id].get_slice(" ",0)+(" · SUPRESSÃO" if t.id==1 else " · COBERTURA")
+		elif t.pending>0:t.tag.text=CREW[t.id].get_slice(" ",0)+" · APOIO"
 		if combatant:
 			if t.reload>0:
 				t.reload=maxf(0,float(t.reload)-delta)
@@ -1949,9 +2181,11 @@ func update_team(delta: float) -> void:
 						var dist=n.position.distance_to(focus_enemy.node.position)
 						Pose.prepare_fire(n)
 						var ray=weapon_ray(n,dir,dist,float(ally_weapon.range),rng.randf_range(-.012,.012))
-						apply_shot(ray,float(ally_weapon.damage)*(.48 if focus_enemy.kind!=3 else .28),true,t.id)
+						var shot_hit=apply_shot(ray,float(ally_weapon.damage)*(.48 if focus_enemy.kind!=3 else .28),true,t.id)
+						if t.id==1 and t.special_time>0 and shot_hit and not ray.enemy.is_empty() and ray.enemy.kind!=3 and not ray.enemy.dead:
+							ray.enemy.stagger=maxf(float(ray.enemy.stagger),.20)
 						play_spatial(["shot","shotgun","smg","carbine"][int(profile.characters[t.id].weapon)],n.position,-22.5)
-						t.mag-=1;t.cd=maxf(.28,float(ally_weapon.delay)*2.9)+rng.randf_range(0,.12)
+						t.mag-=1;t.cd=(maxf(.28,float(ally_weapon.delay)*2.9)+rng.randf_range(0,.12))*(.65 if t.id==1 and t.special_time>0 else 1.0)
 						var muzzle=n.get_node_or_null("Body/Gun/Muzzle")
 						if muzzle:
 							var glow=M.ellipsoid(scene_world,muzzle.global_position,Vector3(.14,.14,.22),M.mat(Color("#fff0c9"),0,2.5),8)
@@ -1959,26 +2193,26 @@ func update_team(delta: float) -> void:
 							effects.append({"node":glow,"time":.05})
 							if world.is_open(muzzle.global_position):battle_fx.casing(muzzle.global_position,dir)
 						Pose.kick(n)
-		elif t.support_cd<=0 and n.position.distance_to(actor.position)<5.5 and world.line_clear(n.position,actor.position,.12):
+		elif t.pending<=0 and t.support_cd<=0 and n.position.distance_to(actor.position)<5.5 and world.line_clear(n.position,actor.position,.12):
 			if t.id==4 and hp<76:
 				hp=minf(100,hp+9);t.support_cd=28.0
 				Pose.trigger(n,"support",.72)
-				radio("SORIN · Darian, apliquei um agente estabilizador.")
+				crew_feedback(t,"Darian, apliquei um agente estabilizador.")
 			elif t.id==4:
 				for ally in team:
-					if not ally.down and not ally.injured and ally.hp<55 and ally.node.position.distance_to(n.position)<5.5:
+					if not ally.down and not ally.injured and ally.hp<55 and ally.node.position.distance_to(n.position)<5.5 and world.line_clear(n.position,ally.node.position,.12):
 						ally.hp=minf(100,float(ally.hp)+12);t.support_cd=28.0;refresh_squad_health()
 						Pose.trigger(n,"support",.72)
-						radio("SORIN · Estabilizando "+CREW[ally.id].get_slice(" ",0)+".")
+						crew_feedback(t,"Estabilizando "+CREW[ally.id].get_slice(" ",0)+".")
 						break
 			elif t.id==3 and shield<max_shield*.6:
 				shield=minf(max_shield,shield+12);t.support_cd=32.0
 				Pose.trigger(n,"support",.72)
-				radio("NERIS · Reparo de campo na blindagem concluído.")
+				crew_feedback(t,"Reparo de campo na blindagem concluído.")
 			elif t.id==3 and reserve<int(weapon.mag*1.5):
 				reserve+=int(weapon.mag*.75);t.support_cd=32.0
 				Pose.trigger(n,"support",.72)
-				radio("NERIS · Transferindo munição de emergência.")
+				crew_feedback(t,"Transferindo munição de emergência.")
 		if not combatant:Pose.soldier(n,delta,(n.position-old_position)/maxf(delta,.001))
 
 func enemy_title(kind: int,role: String,elite: bool) -> String:
@@ -2192,19 +2426,49 @@ func enemy_hit_near(e: Dictionary,at: Vector3,radius: float) -> bool:
 	return true
 
 # Area attacks resolve against the original marker, once, with cover respected.
+func queen_danger(e: Dictionary,pos: Vector3) -> bool:
+	var hit=false
+	if e.attack_type=="charge":
+		var along=clampf(Combat.flat(pos-e.attack_origin).dot(e.attack_dir),0,Combat.flat(e.attack_point-e.attack_origin).length())
+		hit=Combat.flat(pos-(e.attack_origin+e.attack_dir*along)).length()<=1.8
+	elif e.attack_type=="sweep":hit=Tactics.in_sector(e.attack_origin,e.attack_dir,pos,6.5,.5)
+	else:hit=Combat.flat(pos-e.attack_point).length()<=4.0
+	return hit and world.line_clear(e.attack_origin,pos,.08)
+
+func squad_hazard(at: Vector3) -> bool:
+	for p in acid_pools:
+		if Combat.flat(at-p.at).length()<2.45 and world.line_clear(p.at,at,.08):return true
+	for e in enemies:
+		if e.kind==3 and not e.dead and (e.state=="windup" or (e.state=="strike" and not e.landed)) and queen_danger(e,at):return true
+	return false
+
+func evade_hazard(t: Dictionary,desired: Vector3) -> Vector3:
+	var at:Vector3=t.node.position
+	var threatened=squad_hazard(at)
+	if not threatened and not squad_hazard(desired):
+		t.evade_cd=0.0
+		return desired
+	if t.evade_cd>0 and world.line_clear(at,t.evade_goal,.35) and not squad_hazard(t.evade_goal):return t.evade_goal
+	var best=at;var score=INF
+	for radius in [2.8,4.8,6.6]:
+		for i in range(12):
+			var candidate=at+Vector3.FORWARD.rotated(Vector3.UP,float(i)*TAU/12.0)*radius
+			if candidate.distance_to(actor.position)>13 or not world.line_clear(at,candidate,.35) or squad_hazard(candidate):continue
+			var cost=radius+candidate.distance_to(desired)*.35
+			if cost<score:score=cost;best=candidate
+		if score<INF:break
+	t.evade_goal=best;t.evade_cd=.35
+	if threatened and t.reaction_cd<=0 and score<INF:
+		t.reaction_cd=8.0;crew_feedback(t,"Área comprometida. Mudando de posição.")
+	return best
+
 func queen_area_attack(e: Dictionary) -> void:
 	var targets=[{"id":-1,"node":actor}]
 	for t in team:
 		if not t.down and not t.injured:targets.append(t)
 	for t in targets:
 		var pos:Vector3=t.node.position
-		var hit=false
-		if e.attack_type=="charge":
-			var along=clampf(Combat.flat(pos-e.attack_origin).dot(e.attack_dir),0,Combat.flat(e.attack_point-e.attack_origin).length())
-			hit=Combat.flat(pos-(e.attack_origin+e.attack_dir*along)).length()<=1.8
-		elif e.attack_type=="sweep":hit=Tactics.in_sector(e.attack_origin,e.attack_dir,pos,6.5,.5)
-		else:hit=Combat.flat(pos-e.attack_point).length()<=4.0
-		if not hit or not world.line_clear(e.attack_origin,pos,.08):continue
+		if not queen_danger(e,pos):continue
 		var damage=28.0 if e.attack_type=="sweep" else (33.0 if e.attack_type=="charge" else 38.0)
 		if t.id<0:hurt(damage,e.attack_origin)
 		else:hurt_ally(t,damage,e.attack_origin)
@@ -2357,6 +2621,7 @@ func update_enemies(delta: float) -> void:
 		if dir.length_squared()>.01:n.rotation.y=atan2(-dir.x,-dir.z)
 func hurt(amount: float,from: Vector3=Vector3.INF) -> void:
 	if field_time>0:amount*=.60
+	if covered_by_galen(actor.position):amount*=.80
 	var absorbed=minf(shield,amount*.77)
 	shield-=absorbed
 	hp=maxf(0,hp-(amount-absorbed))
@@ -2452,7 +2717,7 @@ func pause_game() -> void:
 	icon_button(v,"CONTINUAR","play",func():mode="play";pause_panel.queue_free(),true)
 	button(v,"REINICIAR CHECKPOINT",func():start_stage(active_stage,true))
 	button(v,"MENU PRINCIPAL",show_menu)
-	text_label(v,"Celular: analógico esquerdo anda; segure e arraste o direito para virar e atirar continuamente. PC: WASD, mouse, R, Espaço, E (interagir/socorrer), G, C e Shift.",17)
+	text_label(v,"Celular: analógico esquerdo anda; segure e arraste o direito para virar e atirar continuamente. PC: WASD, mouse, R, Espaço, E (interagir/socorrer), Q (ordem geral), Tab (equipe), G, C e Shift.",17)
 func mission_failed() -> void:
 	mode="failed"
 	clear_play_touches()

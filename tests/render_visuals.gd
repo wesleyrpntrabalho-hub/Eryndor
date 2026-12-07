@@ -8,7 +8,7 @@ func capture(file: String) -> void:
 	var img=root.get_texture().get_image()
 	if img!=null and not img.is_empty():
 		img.save_png("res://dist/"+file)
-		if "--qa-images" in OS.get_cmdline_user_args() and file in ["Eryndor-Menu.png","Eryndor-Menu-Campanha.png","Eryndor-Interface.png","Eryndor-Arsenal.png","Eryndor-Mapa-Tatico.png","Eryndor-Capitulos.png","Eryndor-Rainha-Varredura.png","Eryndor-Acido.png"]:
+		if "--qa-images" in OS.get_cmdline_user_args() and file in ["Eryndor-Menu.png","Eryndor-Menu-Campanha.png","Eryndor-Interface.png","Eryndor-Arsenal.png","Eryndor-Mapa-Tatico.png","Eryndor-Capitulos.png","Eryndor-Rainha-Varredura.png","Eryndor-Acido.png","Eryndor-Comando-Equipe.png","Eryndor-Especialidades.png"]:
 			var small=img.duplicate()
 			small.resize(270,480,Image.INTERPOLATE_LANCZOS)
 			print("ERYNDOR_QA_IMAGE ",file," ",Marshalls.raw_to_base64(small.save_jpg_to_buffer(.76)))
@@ -83,6 +83,18 @@ func run() -> void:
 	await capture("Eryndor-Equipe.png")
 	game.set_process(true)
 	game.start_stage(1)
+	game.set_process(false)
+	game.set_ally_order(1,"guard")
+	game.set_ally_order(2,"focus")
+	game.set_ally_order(3,"support")
+	game.request_ally_skill(1)
+	game.show_team_command()
+	await capture("Eryndor-Comando-Equipe.png")
+	var scroller=game.command_panel.find_children("*","ScrollContainer",true,false)[0]
+	scroller.scroll_vertical=600
+	await capture("Eryndor-Especialidades.png")
+	game.close_team_command()
+	game.set_process(true)
 	game.stage_progress=game.world.objective_rooms.size()-1
 	game.actor.position=game.target_point()+Vector3(0,0,4.0)
 	game.track_camera(game.actor.position,1,true)
