@@ -114,13 +114,13 @@ func run() -> void:
 	for j in range(12):P.soldier(game.actor,.016)
 	game.update_aim_display();game.update_hud()
 	await capture("Eryndor-Taticas.png")
-	var center=game.world.room_position(1)
-	game.actor.position=center
-	game.track_camera(center,1,true)
-	game.spawn_acid(game.world.nearest_open(center+Vector3.FORWARD*2.6,.4))
-	game.spawn_enemy(4,center+Vector3.FORWARD*6,false,"corrosive")
+	var acid_center=game.world.room_position(1)
+	game.actor.position=acid_center
+	game.track_camera(acid_center,1,true)
+	game.spawn_acid(game.world.nearest_open(acid_center+Vector3.FORWARD*2.6,.4))
+	game.spawn_enemy(4,acid_center+Vector3.FORWARD*6,false,"corrosive")
 	var hostile=game.enemies.back()
-	game.start_enemy_attack(hostile,center)
+	game.start_enemy_attack(hostile,acid_center)
 	hostile.tag.visible=true
 	game.update_hud()
 	await capture("Eryndor-Acido.png")
