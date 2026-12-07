@@ -6,7 +6,7 @@ const V = preload("res://src/visuals.gd")
 const Updater = preload("res://src/update_service.gd")
 const MapView = preload("res://src/map_view.gd")
 const Story = preload("res://src/story.gd")
-const VERSION = "1.3.0"
+const VERSION = "1.3.1"
 const Squad = preload("res://src/squad_tactics.gd")
 const Tactics = preload("res://src/enemy_tactics.gd")
 const UI = preload("res://src/interface.gd")
@@ -64,6 +64,7 @@ var squad_label: Label
 var order_button: Button
 var team_button: Button
 var command_panel: Control
+var command_shade: ColorRect
 var squad_events: Array[String]=[]
 var assist_button: Button
 var combat_radio_cd=0.0
@@ -242,6 +243,7 @@ func reset_ui() -> void:
 	touch = null
 	pause_panel = null
 	command_panel = null
+	command_shade = null
 func reset_world() -> void:
 	if is_instance_valid(battle_audio):battle_audio.set_scene(-1,bool(profile.get("sound",true)))
 	battle_fx=null
@@ -1881,11 +1883,19 @@ func close_team_command() -> void:
 	if mode!="command":return
 	if is_instance_valid(command_panel):
 		ui.remove_child(command_panel);command_panel.queue_free()
-	command_panel=null;mode="play";update_hud()
+	command_panel=null
+	if is_instance_valid(command_shade):
+		ui.remove_child(command_shade);command_shade.queue_free()
+	command_shade=null;mode="play";update_hud()
 
 func show_team_command() -> void:
 	if mode!="play":return
 	clear_play_touches();mode="command"
+	command_shade=ColorRect.new()
+	command_shade.color=Color(.025,.05,.08,.83)
+	command_shade.mouse_filter=Control.MOUSE_FILTER_STOP
+	command_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.add_child(command_shade)
 	build_team_command()
 
 func build_team_command(scroll_y: int=0) -> void:
@@ -1931,7 +1941,10 @@ func build_team_command(scroll_y: int=0) -> void:
 			text_label(lines,"Ferimento da história: evacuação necessária." if t.injured else "Aproxime-se e use INTERAGIR para socorrer.",13,UI.AMBER)
 			continue
 		var selector=HBoxContainer.new();selector.add_theme_constant_override("separation",5);lines.add_child(selector)
-		text_label(selector,"ORDEM",12,UI.MUTED)
+		var order_caption=text_label(selector,"ORDEM",12,UI.MUTED)
+		order_caption.autowrap_mode=TextServer.AUTOWRAP_OFF
+		order_caption.custom_minimum_size.x=58
+		order_caption.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 		var options=OptionButton.new();options.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		options.custom_minimum_size.y=35;options.add_theme_font_size_override("font_size",13)
 		var choices=Squad.choices(id)

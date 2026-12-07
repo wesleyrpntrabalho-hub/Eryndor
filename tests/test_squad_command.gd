@@ -132,6 +132,9 @@ func run() -> void:
 		var footer=find_button(g.command_panel,"VOLTAR À MISSÃO")
 		expect(footer!=null and panel.encloses(footer.get_global_rect()),"return button inside panel "+str(resolution))
 		expect(descendants(g.command_panel,"ScrollContainer").size()==1,"scrollable crew cards")
+		for label in descendants(g.command_panel,"Label"):
+			if label.text=="ORDEM":expect(label.get_line_count()==1 and label.size.x>=50,"order label stays horizontal")
+		expect(is_instance_valid(g.command_shade) and g.command_shade.mouse_filter==Control.MOUSE_FILTER_STOP,"modal isolates game HUD touches")
 		g.close_team_command()
 	if fails==0:print("ERYNDOR_SQUAD_COMMAND: PASS")
 	else:print("ERYNDOR_SQUAD_COMMAND: FAIL ",fails)

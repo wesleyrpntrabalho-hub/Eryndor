@@ -1,5 +1,5 @@
 # ERYNDOR — Primeiro Contato
-**Versão 1.3.0 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
+**Versão 1.3.1 | Protótipo 3D jogável | Godot 4.7.2 | Android (ARM64) e Windows**
 
 Adaptação original do universo criado por Wesley. Campanha narrativa linear com mapas interligados e exploráveis, câmera ortográfica elevada, tela vertical e combate tático com mira independente nos dois analógicos do celular e no mouse do PC. Sem mapas aleatórios; cada capítulo contém salas, corredores alternativos e áreas opcionais. Conteúdo e artes originais, baseados no planejamento narrativo de Eryndor; o título do livro permanece provisório. Esta é uma primeira versão técnica, com modelos 3D procedurais (sem arte final ou vozes; animações procedurais articuladas).
 
@@ -26,10 +26,11 @@ O APK 0.2.0, que já consultava as releases públicas via API, recebe 0.3.0 pelo
 
 O launcher integrado permanece estável; atualizações de motor ou ABI exigem um instalador novo. Os testes automatizados verificam o cache legado, recusa de hash/tamanho/ABI incorretos, recuperação de pack corrompido, instalação real de um PCK e preservação do perfil. Depois de publicar, o CI consulta o manifesto e baixa o pack público sem credenciais.
 
-### 1.3.0 · Irmandade de campo
+### 1.3.1 / 1.3.0 · Irmandade de campo
 - Painel EQUIPE (Tab no PC) pausa a operação, exibe condição e especialidade de cada integrante, permite solicitar habilidades e mudar ordens individuais. O comando rápido FORMAR/DEFENDER/FOCAR permanece no HUD; os dois analógicos e a barra inferior não mudam.
 - Brek: fogo de supressão de 5 s; Galen: cobertura tática de 6 s a até 5 m com redução de 20% de dano. Neris: reparo de campo ou munição em emergência; Sorin: estabilização, tratamento ou resgate de aliado abatido. Alcance, obstáculos, recarga e ferimentos definem disponibilidade. O ferimento narrativo de Neris não pode ser revertido.
 - Seguimento, defesa individual, foco no alvo, escolta dos especialistas e apoio próximo. Aliados procuram caminhos seguros fora de ácido e zonas de ataque da rainha, sem atravessar obstáculos ou se teletransportar. Mensagens reativas de risco, resgate, socorro e ordens.
+- 1.3.1: rótulos de comando sem quebra vertical e fundo escurecido para leitura e isolamento dos toques.
 - Preferências de ordem e recargas conservadas nos checkpoints compatíveis com versões anteriores; efeitos ativos e pedidos pendentes não são duplicados ao restaurar. Elenco original e todas as ondas preservados.
 
 ### 1.2.0 · Comportamento hostil
